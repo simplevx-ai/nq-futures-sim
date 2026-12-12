@@ -256,3 +256,10 @@ body.replaying .chartp { box-shadow: inset 0 0 0 1px #3a2c0e; }
 #hSessT { color: var(--tx3); font-size: 11px; }
 .sessm { display: none; font-size: 10px; }
 @media (max-width: 720px) { .sessm { display: block; } .inst small { display: none; } }
+
+/* CME 휴장 안내 줄 (v0.1.1) */
+.closedbar { display: flex; align-items: center; gap: 6px; justify-content: space-between; font-size: 11px; line-height: 1.4; padding: 6px 8px; margin: 2px 0 4px; border-radius: 6px; background: rgba(240, 185, 11, .12); color: var(--warn); }
+.closedbar.off { background: rgba(120, 140, 255, .12); color: var(--tx2); }
+.closedbar.hide { display: none; }
+.closedbar button { flex: none; white-space: nowrap; }
+.tag.wait { color: var(--warn); }

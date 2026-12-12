@@ -146,5 +146,20 @@ const book = (mid, extra) => Object.assign({ asks: [[mid + 0.25, 3], [mid + 0.5,
   ok(!E.deposit(s, -1e6, 26000, 1).ok, '가능 금액 넘게 빼기 막기');
 }
 
+// 14) 휴장 끝·휴장 연습 켤 때: 넘어선 지정가는 지금 호가로 체결(내 가격보다 나쁘지 않게)
+{
+  const s = E.create(50000, 'MNQ');
+  const cm = Object.assign(book(26000), { closed: true });
+  E.place(s, { kind: 'limit', side: 'buy', qty: 1, px: 26100 }, cm);
+  ok(s.orders.length === 1 && !E.netPos(s), '휴장 중 높은 매수 지정가는 대기');
+  E.place(s, { kind: 'limit', side: 'buy', qty: 1, px: 25900 }, cm);
+  const done = E.sweep(s, book(26000));
+  ok(done.length === 1 && s.orders.length === 1, '넘어선 주문 1개만 체결, 낮은 매수는 대기');
+  const p = E.netPos(s);
+  ok(p && p.qty === 1 && Math.abs(p.entry - (book(26000).asks[0][0])) < 1e-9, '체결가 = 지금 최우선 매도호가');
+  E.onTrade(s, 25899, book(25899));
+  ok(E.netPos(s).qty === 2, '낮은 매수 지정가는 가격이 내려오면 체결');
+}
+
 console.log(n - bad + '/' + n + ' 통과');
 process.exit(bad ? 1 : 0);

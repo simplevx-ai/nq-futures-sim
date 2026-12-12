@@ -89,6 +89,7 @@
     <div class="fld ro" id="fMkt"><span>가격</span><em>시장 최우선 가격</em></div>
     <div class="fld"><span>수량</span><input id="inQty" inputmode="numeric" autocomplete="off" placeholder="0"><button class="sm" id="unitBtn">계약</button></div>
     <div class="slider"><input type="range" id="pct" min="0" max="100" step="1" value="0"><div class="pticks"><i data-p="0">0%</i><i data-p="25">25%</i><i data-p="50">50%</i><i data-p="75">75%</i><i data-p="100">100%</i></div></div>
+    <div class="closedbar hide" id="closedBar"><span id="closedTxt"></span><button class="sm" id="btnCmeT"></button></div>
     <div class="qhint" id="qHint"></div>
     <label class="chk" id="rowTpsl"><input type="checkbox" id="chkTpsl"> TP/SL (익절·손절)</label>
     <div id="tpslBox" class="hide">
@@ -152,7 +153,7 @@
 <script src="js/chart.js"></script>
 <script src="js/replay.js"></script>
 <script src="updater.js"></script>
-<script>const APP_VERSION = '0.1.0';</script>
+<script>const APP_VERSION = '0.1.1';</script>
 <script src="js/app.js"></script>
 </body>
 </html>

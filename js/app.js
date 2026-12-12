@@ -71,6 +71,18 @@
     return lo;
   }
   const closedNow = (t) => P.cmeOnly && !cmeOpen(t);
+  const WDK = ['일', '월', '화', '수', '목', '금', '토'];
+  const whenTxt = (ms) => { const d = new Date(ms); return WDK[d.getDay()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  // 휴장 중 연습 켜고 끄기: 끄면 걸어 둔 지정가를 지금 가격으로 바로 확인
+  function setCmeOnly(on) {
+    P.cmeOnly = on; save();
+    if (!on && mode === 'live' && M.last && (S.orders.length || PS().some((p) => p.tp || p.sl))) {
+      const before = S.fills.length;
+      const done = Engine.sweep(S, mkt()).concat(Engine.onTrade(S, M.last, mkt()));
+      if (done.length) { announceFills(before); afterChange(); }
+    }
+    dirtyTable = true; updateOrderInfo(); drawHead(true);
+  }
 
   // ---------- 시장 상태 ----------
   const M = { last: 0, prevLast: 0, mark: 0, index: 0, asks: [], bids: [], tick: null, trades: [] };
@@ -185,6 +197,7 @@
   Feed.on('index', (d) => { if (mode !== 'live') return; M.index = d.index; });
   Feed.on('book', (d) => { if (mode !== 'live') return; const m = S.spec.mult; M.asks = d.asks.map((l) => [l[0], l[1] / m]); M.bids = d.bids.map((l) => [l[0], l[1] / m]); dirtyBook = true; });
   Feed.on('candle', (b) => { if (mode !== 'live') return; if (b.tf === P.tf && hasChart) Chart.update(b); });
+  let wasClosed = true;
   Feed.on('trade', (d) => {
     if (mode !== 'live') return;
     setLast(d.px);
@@ -192,7 +205,12 @@
     dirtyTrades = true;
     if (hasChart) Chart.tick(d.px, d.qty, d.ts);
     if (catching) return; // 꺼져 있던 동안을 맞추는 중에는 엔진에 넣지 않음(끝나면 이어서)
-    if (closedNow(d.ts || Date.now())) { S.seenT = d.ts || Date.now(); dirty = true; return; } // CME 휴장 중에는 체결·정리 없음
+    if (closedNow(d.ts || Date.now())) { wasClosed = true; S.seenT = d.ts || Date.now(); dirty = true; return; } // CME 휴장 중에는 체결·정리 없음
+    if (wasClosed) { // 장이 막 열림: 휴장 동안 가격을 넘어선 지정가는 지금 호가로 체결
+      wasClosed = false;
+      const b0 = S.fills.length;
+      if (Engine.sweep(S, mkt()).length) { announceFills(b0); afterChange(); }
+    }
     if (S.orders.length || PS().some((p) => p.tp || p.sl)) {
       const before = S.fills.length;
       const done = Engine.onTrade(S, d.px, mkt());
@@ -260,6 +278,10 @@
     $('hSessM').textContent = 'CME ' + (op ? '열림' : '휴장'); $('hSessM').className = 'sessm ' + (op ? 'up' : 'warnc');
     $('hSessT').textContent = (op ? '닫힐 때까지 ' : '열릴 때까지 ') + (nx - nt >= 86400e3 ? Math.floor((nx - nt) / 86400e3) + '일 ' : '') + hms((nx - nt) % 86400e3);
     $('hSpec').textContent = S.inst + ' · 1포인트 $' + S.spec.mult;
+    const cb = $('closedBar');
+    if (mode !== 'live' || op) cb.className = 'closedbar hide';
+    else if (P.cmeOnly) { cb.className = 'closedbar'; $('closedTxt').textContent = 'CME 휴장 중이라 체결이 멈춰 있어요. 걸어 둔 주문은 ' + whenTxt(nx) + '(한국 시각) 장이 열리면 체결돼요.'; $('btnCmeT').textContent = '휴장 중에도 연습'; }
+    else { cb.className = 'closedbar off'; $('closedTxt').textContent = 'CME 휴장 중이지만 연습 체결이 켜져 있어요(주말 가격 사용).'; $('btnCmeT').textContent = '장 시간만'; }
     document.title = fp(M.last) + (mode === 'replay' ? ' 재생' : '') + ' ' + S.inst + ' · 나스닥 선물 연습';
   }
   const hms = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0'); };
@@ -405,7 +427,11 @@
       const before = S.fills.length;
       const r = Engine.place(S, o, mkt());
       if (!r.ok) { toast('주문 안 됨', r.msg, 'bad'); return; }
-      if (S.fills.length === before) toast('주문 접수', (P.kind === 'limit' ? '지정가 ' + fp(o.px) : '조건 ' + fp(o.trigPx)) + ' · ' + (side === 'buy' ? '매수 ' : '매도 ') + fq(qty) + '계약', '');
+      if (S.fills.length === before) {
+        const nt = nowT();
+        const wait = closedNow(nt) ? ' · CME 휴장이라 ' + whenTxt(nextChange(nt)) + ' 장 열리면 체결' : (P.kind === 'limit' ? (side === 'buy' ? ' · 가격이 ' + fp(o.px) + (S.fillRule === 'touch' ? ' 이하로' : ' 아래로') + ' 내려오면 체결' : ' · 가격이 ' + fp(o.px) + (S.fillRule === 'touch' ? ' 이상으로' : ' 위로') + ' 올라가면 체결') : '');
+        toast('주문 접수', (P.kind === 'limit' ? '지정가 ' + fp(o.px) : '조건 ' + fp(o.trigPx)) + ' · ' + (side === 'buy' ? '매수 ' : '매도 ') + fq(qty) + '계약' + wait, closedNow(nt) ? 'warn' : '');
+      }
       announceFills(before);
       $('inQty').value = ''; $('pct').value = 0;
       afterChange(); updateOrderInfo();
@@ -421,6 +447,11 @@
   }
   $('btnBuy').onclick = () => submit('buy');
   $('btnSell').onclick = () => submit('sell');
+  $('btnCmeT').onclick = () => {
+    const on = !P.cmeOnly;
+    setCmeOnly(on);
+    toast(on ? '장 시간에만 체결' : '휴장 중에도 연습', on ? '실제처럼 CME 장이 열린 시간에만 체결돼요' : '주말·휴장 가격으로도 체결돼요. 실제 NQ는 이 시간에 거래가 없어요.', 'ok');
+  };
 
   // ---------- 계약 종류·증거금·수수료 ----------
   function instModal() {
@@ -531,7 +562,7 @@
       v.innerHTML = !S.orders.length ? '<div class="empty">미체결 주문이 없습니다</div>' :
         '<table class="t"><thead><tr><th>시간</th><th>종류</th><th>방향</th><th>가격 / 조건</th><th>수량(계약)</th><th>체결</th><th>옵션</th><th></th></tr></thead><tbody>' +
         S.orders.map((o) => '<tr>' + td('시간', dtm(o.t)) + td('종류', o.kind === 'limit' ? '지정가' : '조건부 → 시장가') + td('방향', ordTxt(o)) +
-          td('가격', o.kind === 'limit' ? fp(o.px) : (o.dirUp ? '≥ ' : '≤ ') + fp(o.trigPx), 'n') +
+          td('가격', (o.kind === 'limit' ? fp(o.px) : (o.dirUp ? '≥ ' : '≤ ') + fp(o.trigPx)) + (closedNow(nowT()) ? ' <span class="tag wait">장 열리면</span>' : ''), 'n') +
           td('수량', fq(o.qty), 'n') + td('체결', fq(o.filled), 'n') + td('옵션', (o.reduceOnly ? '감소 전용 ' : '') + (o.tp ? 'TP ' + fp(o.tp) + ' ' : '') + (o.sl ? 'SL ' + fp(o.sl) : '') || '-') +
           '<td class="full"><span class="act"><button data-cx="' + o.id + '">취소</button></span></td></tr>').join('') + '</tbody></table>';
     } else if (btab === 'ohist') {

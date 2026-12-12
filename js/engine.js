@@ -302,6 +302,29 @@
   }
   function cancelAll(s, t, filter) { for (const o of s.orders.slice()) if (!filter || filter(o)) cancel(s, o.id, t); }
 
+  // 걸어 둔 지정가 중 지금 호가를 넘어선 것을 바로 체결(테이커, 최우선 호가 — 내 가격보다 나쁘게는 안 됨)
+  function sweep(s, mkt) {
+    const t = mkt.t || Date.now();
+    const out = [];
+    for (const o of s.orders.slice()) {
+      if (o.status !== 'live' || o.kind !== 'limit') continue;
+      const book = o.side === 'buy' ? mkt.asks : mkt.bids;
+      const best = book && book[0] ? book[0][0] : mkt.last;
+      if (!(best > 0)) continue;
+      if (o.side === 'buy' ? best > o.px : best < o.px) continue;
+      let q = o.qty - o.filled;
+      if (o.reduceOnly) {
+        const tp = netPos(s);
+        if (!tp || sgn(tp.side) === sgn(o.side)) { finishOrder(s, o, 'canceled', t, '포지션 없음'); continue; }
+        q = Math.min(q, tp.qty);
+      }
+      fillOrder(s, o, q, best, false, t);
+      finishOrder(s, o, 'filled', t);
+      out.push(o);
+    }
+    return out;
+  }
+
   // 실제 체결 하나가 들어올 때: 지정가 체결, 조건부·TP/SL 확인
   function onTrade(s, px, mkt) {
     const t = mkt.t || Date.now();
@@ -406,7 +429,7 @@
   const api = {
     QSTEP, TICK, SPECS, create, migrate, list, netPos, targetOf, upnl, upnlAll, im, mm, frozen, equity, available, marginRatio,
     liqPrice, breakEven, roundBreakEven, roundPnl, maxQty, walkBook, applyFill, place, cancel, cancelAll,
-    onTrade, onMark, deposit, invested, setInst, setSpec, floorQ, roundTick,
+    onTrade, sweep, onMark, deposit, invested, setInst, setSpec, floorQ, roundTick,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
