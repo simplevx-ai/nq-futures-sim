@@ -1,0 +1,150 @@
+// 나스닥 선물 모의 엔진 시험: node tools/test-engine.cjs
+const E = require('../js/engine.js');
+let n = 0, bad = 0;
+const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+function ok(c, msg) { n++; if (!c) { bad++; console.log('실패:', msg); } }
+// 호가 수량은 계약 단위
+const book = (mid, extra) => Object.assign({ asks: [[mid + 0.25, 3], [mid + 0.5, 5], [mid + 1, 50]], bids: [[mid, 3], [mid - 0.25, 5], [mid - 1, 50]], last: mid, mark: mid, t: 1 }, extra || {});
+
+// 1) MNQ 시장가 롱: 최우선 매도호가에 체결, 계약당 수수료, 1포인트 $2
+{
+  const s = E.create(50000, 'MNQ');
+  ok(s.spec.mult === 2 && s.spec.im === 4054 && s.spec.fee === 0.39, 'MNQ 기본 규격');
+  const r = E.place(s, { kind: 'market', side: 'buy', qty: 2 }, book(26000));
+  ok(r.ok, '시장가 진입');
+  const p = E.netPos(s);
+  ok(p && p.qty === 2 && near(p.entry, 26000.25), '최우선 호가 체결 ' + (p && p.entry));
+  ok(near(s.cash, 50000 - 2 * 0.39), '수수료 2계약×0.39');
+  ok(near(E.upnl(p, 26010.25), 10 * 2 * 2), '평가손익 10포인트×2계약×$2 = 40');
+  ok(near(E.im(s), 2 * 4054) && near(E.mm(s), 2 * 3686), '증거금');
+  const L = E.liqPrice(s);
+  ok(near(E.marginRatio(s, L), 1, 1e-9), '강제 정리가에서 증거금률 100% (' + L + ')');
+  ok(near(E.breakEven(s), 26000.25 + 2 * 0.39 / 2), '손익분기');
+}
+
+// 2) 소수 수량은 내림, 0계약은 막기, 증거금 부족 막기
+{
+  const s = E.create(10000, 'NQ');
+  ok(!E.place(s, { kind: 'market', side: 'buy', qty: 0.5 }, book(26000)).ok, '1계약 미만 막기');
+  ok(!E.place(s, { kind: 'market', side: 'buy', qty: 1 }, book(26000)).ok, 'NQ 1계약 증거금 부족');
+  const s2 = E.create(100000, 'NQ');
+  ok(E.maxQty(s2, 'buy', 26000, 26000) === 2, 'NQ 최대 2계약(10만 달러)');
+  const r = E.place(s2, { kind: 'market', side: 'buy', qty: 2.7 }, book(26000));
+  ok(r.ok && E.netPos(s2).qty === 2, '2.7 → 2계약');
+}
+
+// 3) 순환매: 진입 → 추매 → 추매분 정리(LIFO) → 본전 가격
+{
+  const s = E.create(50000, 'MNQ'); E.setSpec(s, { fee: 0 });
+  E.applyFill(s, { side: 'buy', qty: 1, px: 26000, t: 1 });
+  E.applyFill(s, { side: 'buy', qty: 1, px: 25900, t: 2 });
+  ok(near(E.netPos(s).entry, 25950), '평단 25950');
+  E.applyFill(s, { side: 'sell', qty: 1, px: 25980, t: 3 });
+  ok(near(E.netPos(s).realized, 30 * 2), '실현 +60 (평단 기준)');
+  ok(E.netPos(s).lots.length === 1 && E.netPos(s).lots[0].px === 26000, '마지막 차수부터 줄임');
+  ok(near(E.roundBreakEven(s), 25950 - 60 / 2), '본전(판) = 25920');
+  E.applyFill(s, { side: 'sell', qty: 1, px: 25920, t: 4 });
+  ok(!E.netPos(s) && s.posHist.length === 1 && near(s.posHist[0].net, 0), '본전에서 전량 정리 = 0');
+}
+
+// 4) 반대 주문이 더 크면 정리 후 반대로 열기(단방향)
+{
+  const s = E.create(50000, 'MNQ'); E.setSpec(s, { fee: 0 });
+  E.applyFill(s, { side: 'buy', qty: 1, px: 26000, t: 1 });
+  E.applyFill(s, { side: 'sell', qty: 3, px: 26050, t: 2 });
+  const p = E.netPos(s);
+  ok(p && p.side === 'short' && p.qty === 2 && p.entry === 26050, '롱 정리 후 숏 2');
+  ok(near(s.cash, 50100), '롱 이익 +100');
+  ok(!s.pos.long, '양방향 없음');
+}
+
+// 5) 지정가: 뚫어야 체결(메이커), 닿기만 하면 안 됨
+{
+  const s = E.create(50000, 'MNQ');
+  const r = E.place(s, { kind: 'limit', side: 'buy', qty: 1, px: 25990.1 }, book(26000));
+  ok(r.ok && s.orders.length === 1 && s.orders[0].px === 25990, '가격은 0.25 단위로 맞춤');
+  E.onTrade(s, 25990, book(25990));
+  ok(s.orders.length === 1, '닿기만 하면 대기');
+  E.onTrade(s, 25989.75, book(25989.75));
+  ok(!s.orders.length && E.netPos(s).entry === 25990 && s.fills[0].maker, '뚫으면 지정가에 체결');
+}
+
+// 6) 바로 체결되는 지정가 = 최우선 호가
+{
+  const s = E.create(50000, 'MNQ');
+  const r = E.place(s, { kind: 'limit', side: 'buy', qty: 1, px: 26010 }, book(26000));
+  ok(r.ok && E.netPos(s).entry === 26000.25, '바로 체결은 최우선 호가');
+}
+
+// 7) 호가 먹기 모드
+{
+  const s = E.create(200000, 'MNQ'); s.mktFill = 'walk';
+  E.place(s, { kind: 'market', side: 'buy', qty: 10 }, book(26000));
+  ok(near(E.netPos(s).entry, (3 * 26000.25 + 5 * 26000.5 + 2 * 26001) / 10), '호가 먹기 평균가 ' + E.netPos(s).entry);
+}
+
+// 8) 조건부(손절 역지정): 위로 뚫으면 시장가
+{
+  const s = E.create(50000, 'MNQ');
+  E.place(s, { kind: 'trigger', side: 'buy', qty: 1, trigPx: 26020 }, book(26000));
+  ok(s.orders[0].dirUp === true, '위쪽 조건');
+  E.onTrade(s, 26010, book(26010));
+  ok(!E.netPos(s), '조건 전');
+  E.onTrade(s, 26020, book(26020));
+  ok(E.netPos(s) && E.netPos(s).entry === 26020.25, '조건 후 시장가');
+}
+
+// 9) TP/SL
+{
+  const s = E.create(50000, 'MNQ'); E.setSpec(s, { fee: 0 });
+  E.place(s, { kind: 'market', side: 'sell', qty: 1, tp: 25900, sl: 26050 }, book(26000));
+  const p = E.netPos(s);
+  ok(p.side === 'short' && p.tp === 25900 && p.sl === 26050, 'TP/SL 붙음');
+  E.onTrade(s, 26050, book(26050));
+  ok(!E.netPos(s) && s.posHist[0].how === '손절(SL)', '손절 실행');
+}
+
+// 10) 강제 정리: 계좌가 유지 증거금 아래로
+{
+  const s = E.create(5000, 'MNQ');
+  E.place(s, { kind: 'market', side: 'buy', qty: 1 }, book(26000));
+  E.place(s, { kind: 'limit', side: 'buy', qty: 1, px: 25000 }, book(26000));
+  const L = E.liqPrice(s);
+  ok(L > 25000 && L < 26000, '강제 정리가 ' + L);
+  ok(!E.onMark(s, L + 1, book(L + 1)), '정리가 위에서는 그대로');
+  const r = E.onMark(s, L - 0.25, book(L - 0.25));
+  ok(r && r.liq && !E.netPos(s) && !s.orders.length, '강제 정리 + 미체결 취소');
+  ok(s.posHist[0].how === '강제 정리', '기록');
+}
+
+// 11) CME 휴장: 시장가 막기, 지정가는 걸리기만
+{
+  const s = E.create(50000, 'MNQ');
+  ok(!E.place(s, { kind: 'market', side: 'buy', qty: 1 }, book(26000, { closed: true })).ok, '휴장 시장가 막기');
+  const r = E.place(s, { kind: 'limit', side: 'buy', qty: 1, px: 26010 }, book(26000, { closed: true }));
+  ok(r.ok && s.orders.length === 1 && !E.netPos(s), '휴장 지정가는 대기');
+}
+
+// 12) 감소 전용
+{
+  const s = E.create(50000, 'MNQ');
+  ok(!E.place(s, { kind: 'market', side: 'sell', qty: 1, reduceOnly: true }, book(26000)).ok, '포지션 없으면 감소 전용 막기');
+  E.place(s, { kind: 'market', side: 'buy', qty: 2 }, book(26000));
+  E.place(s, { kind: 'market', side: 'sell', qty: 5, reduceOnly: true }, book(26000));
+  ok(!E.netPos(s), '감소 전용은 포지션만큼만');
+}
+
+// 13) 계약 바꾸기·규격 바꾸기·충전
+{
+  const s = E.create(50000, 'MNQ');
+  ok(E.setInst(s, 'NQ').ok && s.spec.mult === 20 && s.spec.im === 40541, 'NQ로 바꾸기');
+  ok(!E.setSpec(s, { im: 100, mm: 200 }).ok, '개시 < 유지 막기');
+  ok(E.setSpec(s, { im: 20000, mm: 18000 }).ok && E.maxQty(s, 'buy', 26000, 26000) === 2, '데이 증거금으로 바꾸면 2계약');
+  E.place(s, { kind: 'market', side: 'buy', qty: 1 }, book(26000));
+  ok(!E.setInst(s, 'MNQ').ok, '포지션 있으면 계약 못 바꿈');
+  ok(E.deposit(s, 10000, 26000, 1).ok && E.invested(s) === 60000, '충전');
+  ok(!E.deposit(s, -1e6, 26000, 1).ok, '가능 금액 넘게 빼기 막기');
+}
+
+console.log(n - bad + '/' + n + ' 통과');
+process.exit(bad ? 1 : 0);
