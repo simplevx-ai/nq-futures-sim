@@ -118,13 +118,13 @@
       if (!mcWarned) { mcWarned = true; toast('유지 증거금 아래예요', '실제 증권사라면 돈을 채우라는 요청(마진콜)이 와요. 이 앱은 계좌 돈이 0원이 될 때만 정리해요.', 'warn'); }
     } else mcWarned = false;
   }
-  // 체결 알림에 붙일 지금 청산가
+  // 체결 알림에 붙일 지금 강제청산가
   function liqTxt(f) {
     const p = f.act === '강제청산' ? null : S.pos[f.ps];
     const lp = p && Engine.liqPrice(S, p);
     return p ? ' · 강제청산가 ' + (lp ? fp(lp) : '없음') : '';
   }
-  // 주문 전 청산가 미리 보기(체결되면 이 가격에서 0원)
+  // 주문 전 강제청산가 미리 보기(체결되면 이 가격에서 0원)
   function liqPrev(side, q, px) {
     const v = Engine.previewLiq(S, side, q, px);
     return v ? fp(v) + ' (' + (v > px ? '+' : '') + ((v / px - 1) * 100).toFixed(1) + '%)' : '없음';

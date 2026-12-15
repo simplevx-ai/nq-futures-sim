@@ -194,7 +194,7 @@
     bill(s, t, '수수료', -fee);
     if (f.tp != null) p.tp = f.tp;
     if (f.sl != null) { p.sl = f.sl; p.slEver = true; }
-    // 12-15 매매 복기용: 처음 들어갈 때 계좌 돈·청산가 기록
+    // 12-15 매매 복기용: 처음 들어갈 때 계좌 돈·강제청산가 기록
     if (p.adds === 1 && p.eq0 == null) { p.eq0 = equity(s, px); p.liq0 = liqPrice(s, p); }
     return fee;
   }
@@ -420,7 +420,7 @@
     return null;
   }
 
-  // 주문 전 미리 보기: 이 주문이 체결되면 청산가가 얼마가 되는지(복사본에서 계산, 실제 계좌는 안 바뀜)
+  // 주문 전 미리 보기: 이 주문이 체결되면 강제청산가가 얼마가 되는지(복사본에서 계산, 실제 계좌는 안 바뀜)
   function previewLiq(s, side, qty, px) {
     if (!(qty > 0 && px > 0)) return null;
     try {
