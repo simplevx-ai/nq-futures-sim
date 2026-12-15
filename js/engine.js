@@ -33,12 +33,13 @@
     const sp = Object.assign({}, SPECS[inst] || SPECS.MNQ);
     return {
       v: 3, kind: 'nq', seed, deposits: 0, cash: seed, mode: 'cross', posMode: 'net',
-      inst: sp.name, spec: sp, fillRule: 'through', mktFill: 'best',
+      inst: sp.name, spec: sp, fillRule: 'touch', fillV: 2, mktFill: 'best',
       pos: { long: null, short: null }, orders: [], fills: [], orderHist: [], posHist: [], bills: [],
       seq: 1, createdAt: Date.now(),
     };
   }
-  function migrate(s) { return s; }
+  // fillV 2: 지정가 체결 기준 기본값을 "닿으면 체결"로 바꿈(v0.2.2). 전에 기본값 그대로 쓰던 계좌도 한 번 바꿔 줌.
+  function migrate(s) { if (s && s.fillV !== 2) { s.fillRule = 'touch'; s.fillV = 2; } return s; }
 
   const nid = (s, p) => p + (s.seq++).toString(36);
   const list = (s) => [s.pos.long, s.pos.short].filter(Boolean);
@@ -329,6 +330,30 @@
     return out;
   }
 
+  // 호가가 걸어 둔 지정가에 닿을 때(매도: 최우선 매수호가 ≥ 내 가격, 매수: 최우선 매도호가 ≤ 내 가격) 내 가격으로 체결(메이커).
+  // 체결이 드문 시간에도 호가가 넘어오면 실제 거래소처럼 체결됨.
+  function crossBook(s, mkt) {
+    const t = mkt.t || Date.now();
+    const out = [];
+    for (const o of s.orders.slice()) {
+      if (o.status !== 'live' || o.kind !== 'limit') continue;
+      const book = o.side === 'buy' ? mkt.asks : mkt.bids;
+      const best = book && book[0] ? book[0][0] : null;
+      if (!(best > 0)) continue;
+      if (o.side === 'buy' ? best > o.px + EPS : best < o.px - EPS) continue;
+      let q = o.qty - o.filled;
+      if (o.reduceOnly) {
+        const tp = netPos(s);
+        if (!tp || sgn(tp.side) === sgn(o.side)) { finishOrder(s, o, 'canceled', t, '포지션 없음'); continue; }
+        q = Math.min(q, tp.qty);
+      }
+      fillOrder(s, o, q, o.px, true, t);
+      finishOrder(s, o, 'filled', t);
+      out.push(o);
+    }
+    return out;
+  }
+
   // 실제 체결 하나가 들어올 때: 지정가 체결, 조건부·TP/SL 확인
   function onTrade(s, px, mkt) {
     const t = mkt.t || Date.now();
@@ -443,7 +468,7 @@
   const api = {
     QSTEP, TICK, SPECS, create, migrate, list, netPos, targetOf, upnl, upnlAll, im, mm, frozen, equity, available, marginRatio,
     liqPrice, previewLiq, breakEven, roundBreakEven, roundPnl, maxQty, walkBook, applyFill, place, cancel, cancelAll,
-    onTrade, sweep, onMark, deposit, invested, setInst, setSpec, floorQ, roundTick,
+    onTrade, sweep, crossBook, onMark, deposit, invested, setInst, setSpec, floorQ, roundTick,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
