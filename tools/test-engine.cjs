@@ -18,7 +18,7 @@ const book = (mid, extra) => Object.assign({ asks: [[mid + 0.25, 3], [mid + 0.5,
   ok(near(E.upnl(p, 26010.25), 10 * 2 * 2), '평가손익 10포인트×2계약×$2 = 40');
   ok(near(E.im(s), 2 * 4054) && near(E.mm(s), 2 * 3686), '증거금');
   const L = E.liqPrice(s);
-  ok(near(E.marginRatio(s, L), 1, 1e-9), '강제 정리가에서 증거금률 100% (' + L + ')');
+  ok(near(E.marginRatio(s, L), 1, 1e-9), '강제청산가에서 증거금률 100% (' + L + ')');
   ok(near(E.breakEven(s), 26000.25 + 2 * 0.39 / 2), '손익분기');
 }
 
@@ -123,17 +123,17 @@ const book = (mid, extra) => Object.assign({ asks: [[mid + 0.25, 3], [mid + 0.5,
   ok(!E.netPos(s) && s.posHist[0].how === '손절(SL)', '손절 실행');
 }
 
-// 10) 강제 정리: 계좌가 유지 증거금 아래로
+// 10) 강제청산: 계좌가 유지 증거금 아래로
 {
   const s = E.create(5000, 'MNQ');
   E.place(s, { kind: 'market', side: 'buy', qty: 1 }, book(26000));
   E.place(s, { kind: 'limit', side: 'buy', qty: 1, px: 25000 }, book(26000));
   const L = E.liqPrice(s);
-  ok(L > 25000 && L < 26000, '강제 정리가 ' + L);
+  ok(L > 25000 && L < 26000, '강제청산가 ' + L);
   ok(!E.onMark(s, L + 1, book(L + 1)), '정리가 위에서는 그대로');
   const r = E.onMark(s, L - 0.25, book(L - 0.25));
-  ok(r && r.liq && !E.netPos(s) && !s.orders.length, '강제 정리 + 미체결 취소');
-  ok(s.posHist[0].how === '강제 정리', '기록');
+  ok(r && r.liq && !E.netPos(s) && !s.orders.length, '강제청산 + 미체결 취소');
+  ok(s.posHist[0].how === '강제청산', '기록');
 }
 
 // 11) CME 휴장: 시장가 막기, 지정가는 걸리기만
@@ -195,6 +195,14 @@ const book = (mid, extra) => Object.assign({ asks: [[mid + 0.25, 3], [mid + 0.5,
   ok(Mo.at(T('2027-03-15T05:00:00Z')).front.code === 'M27', '3월 롤 뒤 6월물');
   const b = Mo.basis(a.front, T('2026-12-15T03:00:00Z'), 26000);
   ok(b > 150 && b < 300, '3월물 추정 차이 수백 포인트 이내 ' + b.toFixed(1));
+}
+
+// 틱 가치·옛 기록 용어
+{
+  const a = E.create(50000, 'MNQ'), b = E.create(50000, 'NQ');
+  ok(E.tickValue(a) === 0.5 && E.tickValue(b) === 5, '틱 가치 MNQ $0.50 · NQ $5.00');
+  const m = E.migrate({ fillV: 2, fills: [{ act: '강제 정리' }], posHist: [{ how: '강제 정리' }] });
+  ok(m.fills[0].act === '강제청산' && m.posHist[0].how === '강제청산', '옛 기록 강제 정리 → 강제청산');
 }
 
 console.log(n - bad + '/' + n + ' 통과');

@@ -110,7 +110,7 @@
 
   // 체결이 새로 생기면 알림
   let seenFills = S.fills.length ? S.fills[0].t + ':' + S.fills.length : '';
-  // 유지 증거금 아래 경고(한 번만) — 강제 정리는 0원에서만
+  // 유지 증거금 아래 경고(한 번만) — 강제청산은 0원에서만
   let mcWarned = false;
   function mcWarn(mk) {
     const mr = Engine.marginRatio(S, mk);
@@ -120,9 +120,9 @@
   }
   // 체결 알림에 붙일 지금 청산가
   function liqTxt(f) {
-    const p = f.act === '강제 정리' ? null : S.pos[f.ps];
+    const p = f.act === '강제청산' ? null : S.pos[f.ps];
     const lp = p && Engine.liqPrice(S, p);
-    return p ? ' · 청산가 ' + (lp ? fp(lp) : '없음') : '';
+    return p ? ' · 강제청산가 ' + (lp ? fp(lp) : '없음') : '';
   }
   // 주문 전 청산가 미리 보기(체결되면 이 가격에서 0원)
   function liqPrev(side, q, px) {
@@ -142,7 +142,7 @@
     if (added <= 0) return;
     for (const f of S.fills.slice(0, Math.min(added, 3)).reverse()) {
       const L = f.side === 'buy';
-      toast((f.act || '체결') + ' · ' + (L ? '매수' : '매도'), fq(f.qty) + '계약 @ ' + fp(f.px) + (f.pnl ? ' · 손익 $' + fs(f.pnl) : '') + liqTxt(f), f.act === '강제 정리' ? 'bad' : 'ok');
+      toast((f.act || '체결') + ' · ' + (L ? '매수' : '매도'), fq(f.qty) + '계약 @ ' + fp(f.px) + (f.pnl ? ' · 손익 $' + fs(f.pnl) : '') + liqTxt(f), f.act === '강제청산' ? 'bad' : 'ok');
       beep(L);
     }
     seenFills = S.fills[0].t + ':' + S.fills.length;
@@ -206,7 +206,7 @@
       const nm = many ? sideName(p.side) + ' ' : '';
       ls.push({ price: p.entry, color: p.side === 'long' ? c.up : c.down, title: sideName(p.side) + ' ' + fq(p.qty) + '계약', style: 0 });
       const lq = Engine.liqPrice(S, p);
-      if (lq && !lqDone.has(Math.round(lq * 10))) { lqDone.add(Math.round(lq * 10)); ls.push({ price: lq, color: '#f0a33a', title: '강제 정리' }); }
+      if (lq && !lqDone.has(Math.round(lq * 10))) { lqDone.add(Math.round(lq * 10)); ls.push({ price: lq, color: '#f0a33a', title: '강제청산가' }); }
       const rb = Engine.roundBreakEven(S, p); if (rb && p.adds + p.reduces > 1) ls.push({ price: rb, color: '#9aa4b2', title: nm + '본전(판)' });
       if (p.tp) ls.push({ price: p.tp, color: c.up, title: nm + 'TP' });
       if (p.sl) ls.push({ price: p.sl, color: c.down, title: nm + 'SL' });
@@ -259,7 +259,7 @@
     const r = Engine.onMark(S, d.mark, mkt());
     if (S.fills.length !== before) {
       announceFills(before);
-      if (r && r.liq) toast('강제 정리되었습니다', '계좌 돈이 0원이 되었어요. 포지션 기록에서 확인하세요.', 'bad');
+      if (r && r.liq) toast('강제청산(반대매매)되었습니다', '계좌 돈이 0원이 되었어요. 포지션 기록에서 확인하세요.', 'bad');
       afterChange();
     }
     mcWarn(d.mark);
@@ -334,7 +334,7 @@
     $('hSess').className = op ? 'up' : 'warnc';
     $('hSessM').textContent = 'CME ' + (op ? '열림' : '휴장'); $('hSessM').className = 'sessm ' + (op ? 'up' : 'warnc');
     $('hSessT').textContent = (op ? '닫힐 때까지 ' : '열릴 때까지 ') + (nx - nt >= 86400e3 ? Math.floor((nx - nt) / 86400e3) + '일 ' : '') + hms((nx - nt) % 86400e3);
-    $('hSpec').textContent = S.inst + ' · 1포인트 $' + S.spec.mult;
+    $('hSpec').textContent = S.inst + ' · 1틱(0.25pt) $' + fu(Engine.tickValue(S)) + ' · 1포인트 $' + S.spec.mult;
     drawMonth(nt);
     const cb = $('closedBar');
     if (mode !== 'live' || op) cb.className = 'closedbar hide';
@@ -462,7 +462,7 @@
     $('maxSell').textContent = '최대 ' + fq(Engine.maxQty(S, 'sell', ps, mk)) + '계약';
     const q = qtyIn();
     if (q > 0) $('qHint').innerHTML = S.inst + ' ' + q + '계약 · 명목 $' + fu(q * pb * S.spec.mult, 0) + ' · 개시 증거금 $' + fu(q * S.spec.im, 0) + ' · 1포인트에 $' + fu(q * S.spec.mult, 0) +
-      '<br><span class="lqh">청산가(0원) 롱 ' + liqPrev('buy', q, pb) + ' · 숏 ' + liqPrev('sell', q, ps) + '</span>';
+      '<br><span class="lqh" title="계좌가 0원이 되어 반대매매되는 가격">강제청산가 롱 ' + liqPrev('buy', q, pb) + ' · 숏 ' + liqPrev('sell', q, ps) + '</span>';
     else $('qHint').textContent = closedNow(nowT()) ? 'CME 휴장 중 — 지정가·조건부만 걸어 둘 수 있어요' : '';
   }
 
@@ -501,7 +501,7 @@
         '<div class="row"><span>방향</span><b class="' + (side === 'buy' ? 'up' : 'down') + '">' + ordName({ side, reduceOnly: close }) + '</b></div>' +
         (o.px ? '<div class="row"><span>가격</span><b>' + fp(o.px) + '</b></div>' : '') + (o.trigPx ? '<div class="row"><span>조건 가격</span><b>' + fp(o.trigPx) + '</b></div>' : '') +
         '<div class="row"><span>수량</span><b>' + S.inst + ' ' + fq(qty) + '계약</b></div><div class="row"><span>개시 증거금</span><b>$' + fu(qty * S.spec.im, 0) + '</b></div>' +
-        (close ? '' : '<div class="row"><span>예상 청산가(0원)</span><b style="color:var(--warn)">' + liqPrev(side, qty, o.px || o.trigPx || refPx(side) || M.last) + '</b></div>') +
+        (close ? '' : '<div class="row"><span>예상 강제청산가</span><b style="color:var(--warn)">' + liqPrev(side, qty, o.px || o.trigPx || refPx(side) || M.last) + '</b></div>') +
         '<button class="go" id="mGo">주문하기</button>');
       $('mGo').onclick = () => { closeModal(); go(); };
     } else go();
@@ -527,7 +527,10 @@
       '<h4>월물(분기물 3·6·9·12월)</h4><table class="mont"><thead><tr><th>코드</th><th>월물</th><th>롤오버</th><th>만기</th><th>지수 대비</th></tr></thead><tbody>' + monRows + '</tbody></table>' +
       '<p class="note">코드: H=3월 · M=6월 · U=9월 · Z=12월 + 연도 두 자리(예: NQH27 = 2027년 3월물). 만기는 그 달 셋째 금요일 미 동부 09:30(한국 밤 11:30, 미국 서머타임 때는 밤 10:30), 롤오버(주력이 다음 월물로 바뀜)는 그 주 월요일입니다(CME 롤 날짜). ' +
       '이 앱 시세는 <b>나스닥100 지수를 따라가는 무기한 계약</b>이라 월물 구분이 없어요. 실제 월물 가격은 대략 <b>지수 + 만기까지 이자 차이</b>라서, 증권사 화면의 월물 가격과 비교할 땐 위 "지수 대비" 만큼 더해서 보세요(금리 ' + (Months.RATE * 100).toFixed(2) + '%, 배당 ' + (Months.DIV * 100).toFixed(2) + '% 가정 추정치). 기록에는 체결 시각의 주력 월물이 붙습니다.</p>' +
-      '<h4>계약 종류</h4><div class="seg"><button data-in="MNQ">MNQ 마이크로 (1포인트 $2)</button><button data-in="NQ">NQ E-mini (1포인트 $20)</button></div>' +
+      '<h4>계약 종류 · 틱 가치</h4><table class="mont"><thead><tr><th>계약</th><th>1포인트</th><th>1틱(0.25pt)</th><th>10포인트 움직이면</th></tr></thead><tbody>' +
+        ['MNQ', 'NQ'].map((k) => { const sp = Engine.SPECS[k]; return '<tr><td class="' + (k === S.inst ? 'on' : '') + '">' + k + ' ' + (k === 'NQ' ? 'E-mini' : '마이크로') + '</td><td class="n">$' + fu(sp.mult) + '</td><td class="n">$' + fu(0.25 * sp.mult) + '</td><td class="n">$' + fu(10 * sp.mult, 0) + '</td></tr>'; }).join('') + '</tbody></table>' +
+        '<p class="note">1포인트 = 4틱. 마이크로(MNQ)는 E-mini(NQ)의 1/10 크기라 같은 움직임에 손익도 1/10이에요. 예: 가격이 1틱 오르면 MNQ 1계약 +$0.50, NQ 1계약 +$5.00.</p>' +
+        '<div class="seg"><button data-in="MNQ">MNQ 마이크로 (1포인트 $2)</button><button data-in="NQ">NQ E-mini (1포인트 $20)</button></div>' +
       (has ? '<p class="note">포지션·미체결이 있어 계약 종류는 못 바꿔요. 증거금·수수료는 바꿀 수 있어요.</p>' : '') +
       '<label class="sel">개시 증거금(1계약, $) <input id="inIm" inputmode="decimal"></label>' +
       '<label class="sel">유지 증거금(1계약, $) <input id="inMm" inputmode="decimal"></label>' +
@@ -553,8 +556,8 @@
     $('btnMode').textContent = S.inst + (S.inst === 'MNQ' ? ' 마이크로' : ' E-mini');
     $('btnLev2').textContent = '증거금 $' + fu(S.spec.im, 0);
     $('hLev').textContent = S.inst + ' ' + monOf().code;
-    $('acMode').textContent = 'USD · ' + S.inst + ' · 1포인트 $' + S.spec.mult;
-    $('feeLine').textContent = '수수료 1계약 한쪽 $' + S.spec.fee + ' · 최소 가격 단위 0.25포인트($' + (0.25 * S.spec.mult) + ')';
+    $('acMode').textContent = 'USD · ' + S.inst + ' · 1틱 $' + fu(Engine.tickValue(S));
+    $('feeLine').textContent = '수수료 1계약 한쪽 $' + S.spec.fee + ' · 틱 가치 $' + fu(Engine.tickValue(S)) + '(0.25포인트) · 1포인트 $' + S.spec.mult;
   }
   $('btnMode').onclick = () => instModal();
   $('btnLev2').onclick = () => instModal();
@@ -670,11 +673,11 @@
       const keepPx = {}, keepQ = {};
       v.querySelectorAll('[data-qpx]').forEach((e) => { keepPx[e.dataset.qpx] = e.value; });
       v.querySelectorAll('[data-qq]').forEach((e) => { keepQ[e.dataset.qq] = e.value; });
-      v.innerHTML = '<table class="t"><thead><tr><th>종목</th><th>수량(계약)</th><th>현재가</th><th>진입가</th><th>강제 정리가</th><th>손익분기</th><th>본전(이번 판)</th><th>평가손익(증거금 대비)</th><th>증거금률</th><th>개시 증거금</th><th>빠른 정리</th><th>TP / SL</th><th></th></tr></thead><tbody>' +
+      v.innerHTML = '<table class="t"><thead><tr><th>종목</th><th>수량(계약)</th><th>현재가</th><th>진입가</th><th>강제청산가</th><th>손익분기</th><th>본전(이번 판)</th><th>평가손익(증거금 대비)</th><th>증거금률</th><th>개시 증거금</th><th>빠른 정리</th><th>TP / SL</th><th></th></tr></thead><tbody>' +
         ps.map((p) => {
           const d = p.side, sideC = d === 'long' ? 'var(--up)' : 'var(--down)';
-          return '<tr data-ps="' + d + '">' + td('종목', '<span class="side" style="background:' + sideC + '"></span><b>' + S.inst + ' 나스닥100</b> ' + monthTag(p.openedAt) + ' ' + sideTxt(d) + ' <span class="tag">1포인트 $' + p.mult + '</span>', 'full') +
-            td('수량', fq(p.qty), 'n') + td('현재가', '<span data-f="mark"></span>', 'n') + td('진입가', fp(p.entry), 'n') + td('강제 정리가', '<span data-f="liq" style="color:var(--warn)"></span>', 'n') +
+          return '<tr data-ps="' + d + '">' + td('종목', '<span class="side" style="background:' + sideC + '"></span><b>' + S.inst + ' 나스닥100</b> ' + monthTag(p.openedAt) + ' ' + sideTxt(d) + ' <span class="tag" title="최소 가격 단위 0.25포인트 = 1틱">1틱 $' + fu(0.25 * p.mult) + ' · 1포인트 $' + p.mult + '</span>', 'full') +
+            td('수량', fq(p.qty), 'n') + td('현재가', '<span data-f="mark"></span>', 'n') + td('진입가', fp(p.entry), 'n') + td('강제청산가', '<span data-f="liq" style="color:var(--warn)"></span>', 'n') +
             td('손익분기', '<span data-f="be"></span>', 'n') + td('본전(이번 판)', '<span data-f="rbe"></span>', 'n') + td('평가손익', '<span data-f="upl"></span>', 'n') + td('유지증거금률', '<span data-f="mr"></span>', 'n') +
             td('증거금', '<span data-f="im"></span>', 'n') +
             '<td class="full" data-l="빠른 정리"><span class="act"><input class="qi" data-qpx="' + d + '" placeholder="가격" inputmode="decimal"><input class="qi" data-qq="' + d + '" placeholder="계약" inputmode="numeric"><button data-qc="limit">지정가</button><button data-qc="market">시장가</button><button data-qc="all">전량</button></span></td>' +
@@ -740,7 +743,7 @@
     openModal(sideName(side) + ' 포지션 TP / SL', '<p>최종 체결가가 닿으면 시장가로 이 포지션을 전량 정리합니다. 비우면 없앱니다.</p>' +
       '<label class="sel">익절(TP) 가격 <input id="tpI" inputmode="decimal" value="' + (p.tp || '') + '"></label>' +
       '<label class="sel">손절(SL) 가격 <input id="slI" inputmode="decimal" value="' + (p.sl || '') + '"></label>' +
-      '<p class="note">진입가 ' + fp(p.entry) + ' · 강제 정리가 ' + fp(Engine.liqPrice(S, p)) + ' · 1포인트 = $' + fu(p.qty * p.mult, 0) + '</p><button class="go" id="tsGo">저장</button>');
+      '<p class="note">진입가 ' + fp(p.entry) + ' · 강제청산가 ' + fp(Engine.liqPrice(S, p)) + ' · 1포인트 = $' + fu(p.qty * p.mult, 0) + ' · 1틱 = $' + fu(p.qty * p.mult * 0.25) + '</p><button class="go" id="tsGo">저장</button>');
     $('tsGo').onclick = () => {
       const tp = parse($('tpI').value), sl = parse($('slI').value), L = p.side === 'long', ref = M.last || p.entry;
       if (tp > 0 && (L ? tp <= ref : tp >= ref)) { toast('익절 가격 확인', '지금 가격보다 ' + (L ? '높아야' : '낮아야') + ' 해요', 'warn'); return; }
@@ -823,7 +826,7 @@
 
   // ---------- 꺼져 있던 동안 따라잡기(오버나잇) ----------
   // 앱이 꺼져 있거나 폰 화면이 꺼져 멈춘 사이의 실제 봉(가까우면 1분봉, 멀면 5분·15분·1시간봉)으로
-  // 지정가 체결·조건부·TP/SL·강제 정리를 그 시각 순서대로 맞춘다. CME 휴장 시간의 봉은 건너뛴다(설정에 따라).
+  // 지정가 체결·조건부·TP/SL·강제청산을 그 시각 순서대로 맞춘다. CME 휴장 시간의 봉은 건너뛴다(설정에 따라).
   let catching = false;
   async function catchUp() {
     if (catching || mode !== 'live') return;
@@ -872,7 +875,7 @@
     if (!added && !liq) { toast('꺼져 있던 ' + durTxt(now - from) + ' 동안', '체결·정리 없음. 포지션 그대로예요.', 'ok'); return; }
     const rows = A.fills.slice(0, Math.min(added, 50)).map((f) => '<div class="row"><span>' + dtm(f.t) + ' ' + esc(f.act || '') + ' ' + (f.side === 'buy' ? '매수' : '매도') + ' ' + fq(f.qty) + '계약 @ ' + fp(f.px) + '</span><b class="' + cls(f.pnl) + '">' + (f.pnl ? '$' + fs(f.pnl) : '') + '</b></div>').join('');
     openModal('꺼져 있던 동안 일어난 일', '<p>' + kst(from) + ' ~ ' + kst(now) + ' (' + durTxt(now - from) + ') · ' + barName(tf) + '으로 계산</p>' +
-      (liq ? '<p class="down"><b>강제 정리가 있었어요.</b> 포지션 기록에서 확인하세요.</p>' : '') +
+      (liq ? '<p class="down"><b>강제청산(반대매매)이 있었어요.</b> 포지션 기록에서 확인하세요.</p>' : '') +
       (added ? rows : '<p>체결 없음</p>') +
       '<p class="note">봉 안에서 가격이 움직인 순서는 알 수 없어, 양봉은 시가→저가→고가→종가, 음봉은 시가→고가→저가→종가로 봤어요.' + (P.cmeOnly ? ' CME 휴장 시간 가격은 체결에 쓰지 않았어요.' : '') + '</p><button class="go" id="cuOk">확인</button>');
     $('cuOk').onclick = closeModal;
@@ -897,7 +900,7 @@
     const r = Engine.onMark(S, px, mk);
     if (S.fills.length !== before) {
       announceFills(before);
-      if (r && r.liq) { toast('강제 정리되었습니다', '계좌 돈이 0원이 되었어요.', 'bad'); Replay.play(false); }
+      if (r && r.liq) { toast('강제청산(반대매매)되었습니다', '계좌 돈이 0원이 되었어요.', 'bad'); Replay.play(false); }
       afterChange();
     }
     dirtyAcct = true; dirtyHead = true;

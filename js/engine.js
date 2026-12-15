@@ -4,7 +4,7 @@
 // 계산 방식
 //  - 수량은 계약 수(정수). 손익 = 가격 차이(포인트) × 계약 수 × 1포인트 가치(NQ 20달러, MNQ 2달러).
 //  - 증거금은 비율이 아니라 1계약당 정해진 금액(개시 증거금·유지 증거금). 계좌는 하나로 묶임(교차).
-//  - 강제 정리는 계좌 돈(지갑 + 평가손익)이 0원이 될 때만(사장님 기준 12-15). 유지 증거금 아래는 경고만.
+//  - 강제청산은 계좌 돈(지갑 + 평가손익)이 0원이 될 때만(사장님 기준 12-15). 유지 증거금 아래는 경고만.
 //  - 수수료는 1계약 한쪽(들어갈 때·나올 때 따로)마다 정해진 금액.
 //  - 시장가는 기본으로 최우선 호가에 전부 체결(나스닥 선물은 호가가 두꺼움). 설정에서 '호가 먹기'로 바꾸면 호가창을 따라 미끄러짐.
 //  - 지정가는 실제 체결 가격이 내 가격을 "뚫거나(기본)" "닿으면" 체결된 것으로 본다.
@@ -13,7 +13,7 @@
   'use strict';
   const EPS = 1e-9;
   const QSTEP = 1; // 1계약
-  const TICK = 0.25; // NQ·MNQ 최소 가격 단위(포인트)
+  const TICK = 0.25; // NQ·MNQ 최소 가격 단위(틱) = 0.25포인트. 틱 가치 = 0.25 × 1포인트 가치(NQ $5.00, MNQ $0.50)
   // 기본 규격(설정에서 바꿀 수 있음)
   //  - 1포인트 가치: CME 계약 규격(NQ 20달러, MNQ 2달러)
   //  - 증거금: 바차트 NQU26(2026-09월물) 개시 40,541 / 유지 36,856달러, MNQ는 그 1/10
@@ -39,7 +39,12 @@
     };
   }
   // fillV 2: 지정가 체결 기준 기본값을 "닿으면 체결"로 바꿈(v0.2.2). 전에 기본값 그대로 쓰던 계좌도 한 번 바꿔 줌.
-  function migrate(s) { if (s && s.fillV !== 2) { s.fillRule = 'touch'; s.fillV = 2; } return s; }
+  function migrate(s) {
+    if (s && s.fillV !== 2) { s.fillRule = 'touch'; s.fillV = 2; }
+    // 용어 바꿈(v0.2.6): 옛 기록의 '강제 정리' → '강제청산'
+    if (s) { for (const f of s.fills || []) if (f.act === '강제 정리') f.act = '강제청산'; for (const h of s.posHist || []) for (const k of ['how', 'why']) if (h[k] === '강제 정리') h[k] = '강제청산'; }
+    return s;
+  }
 
   const nid = (s, p) => p + (s.seq++).toString(36);
   const list = (s) => [s.pos.long, s.pos.short].filter(Boolean);
@@ -73,10 +78,10 @@
   function equity(s, mark) { return s.cash + upnlAll(s, mark); }
   // 새로 쓸 수 있는 돈: 지갑 + 평가손익 − 개시 증거금 − 주문 증거금 (선물 계좌는 평가이익도 담보로 씀)
   function available(s, mark) { return Math.max(0, equity(s, mark) - im(s) - frozen(s)); }
-  // 증거금률: 담보 ÷ 유지 증거금 — 100% 아래면 경고(실제 증권사라면 마진콜). 강제 정리는 0원에서.
+  // 증거금률: 담보 ÷ 유지 증거금 — 100% 아래면 경고(실제 증권사라면 마진콜). 강제청산은 0원에서.
   function marginRatio(s, mark) { const m = mm(s); return m > 0 ? equity(s, mark) / m : null; }
 
-  // 예상 강제 정리 가격: 지갑 + 손익 = 0원이 되는 가격(돈을 충전하면 멀어짐)
+  // 예상 강제청산 가격: 지갑 + 손익 = 0원이 되는 가격(돈을 충전하면 멀어짐)
   function liqPrice(s, p) {
     p = p || netPos(s);
     if (!p) return null;
@@ -160,10 +165,10 @@
       const l = p.lots[p.lots.length - 1];
       if (l.qty <= left + EPS) { left -= l.qty; p.lots.pop(); } else { l.qty -= left; left = 0; }
     }
-    s.fills.unshift({ t, side, ps: p.side, qty: cq, px, fee, pnl, maker: !!f.maker, act: f.liq ? '강제 정리' : (p.qty < EPS ? '전량 정리' : '부분 정리'), oid: f.oid || '' });
+    s.fills.unshift({ t, side, ps: p.side, qty: cq, px, fee, pnl, maker: !!f.maker, act: f.liq ? '강제청산' : (p.qty < EPS ? '전량 정리' : '부분 정리'), oid: f.oid || '' });
     if (pnl) bill(s, t, '실현 손익', pnl);
     bill(s, t, '수수료', -fee);
-    if (p.qty < EPS) closePos(s, p, t, f.liq ? '강제 정리' : f.how);
+    if (p.qty < EPS) closePos(s, p, t, f.liq ? '강제청산' : f.how);
     return { cq, pnl, fee };
   }
 
@@ -407,7 +412,7 @@
     execMarket(s, ord, mkt, t);
   }
 
-  // 가격이 바뀔 때: 최저·최고 손익 기록, 계좌 돈이 0원 이하면 강제 정리
+  // 가격이 바뀔 때: 최저·최고 손익 기록, 계좌 돈이 0원 이하면 강제청산
   function onMark(s, mark, mkt) {
     const t = mkt.t || Date.now();
     for (const p of list(s)) { const rp = roundPnl(s, mark, p); p.minPnl = Math.min(p.minPnl, rp); p.maxPnl = Math.max(p.maxPnl, rp); }
@@ -426,13 +431,13 @@
     } catch (e) { return null; }
   }
 
-  // 강제 정리: 포지션을 지금 가격에 모두 정리. 선물 계좌는 남은 돈을 잃지 않는다(모자라면 지갑이 마이너스가 될 수 있음).
+  // 강제청산: 포지션을 지금 가격에 모두 정리. 선물 계좌는 남은 돈을 잃지 않는다(모자라면 지갑이 마이너스가 될 수 있음).
   function liquidate(s, mark, t) {
     cancelAll(s, t);
     const p = netPos(s);
     if (!p) return null;
     const q = p.qty, before = equity(s, mark);
-    applyFill(s, { side: p.side === 'long' ? 'sell' : 'buy', qty: q, px: mark, maker: false, t, liq: true, reduceOnly: true, how: '강제 정리' });
+    applyFill(s, { side: p.side === 'long' ? 'sell' : 'buy', qty: q, px: mark, maker: false, t, liq: true, reduceOnly: true, how: '강제청산' });
     return { liq: true, qty: q, px: mark, before };
   }
 
@@ -466,7 +471,7 @@
   }
 
   const api = {
-    QSTEP, TICK, SPECS, create, migrate, list, netPos, targetOf, upnl, upnlAll, im, mm, frozen, equity, available, marginRatio,
+    QSTEP, TICK, SPECS, tickValue: (s) => TICK * s.spec.mult, create, migrate, list, netPos, targetOf, upnl, upnlAll, im, mm, frozen, equity, available, marginRatio,
     liqPrice, previewLiq, breakEven, roundBreakEven, roundPnl, maxQty, walkBook, applyFill, place, cancel, cancelAll,
     onTrade, sweep, crossBook, onMark, deposit, invested, setInst, setSpec, floorQ, roundTick,
   };
