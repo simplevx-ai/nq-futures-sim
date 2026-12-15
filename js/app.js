@@ -291,6 +291,29 @@
   requestAnimationFrame(frame);
   setInterval(() => { drawAcct(); drawTable(); drawHead(true); countdown(); }, 400);
 
+  // 월물: 시세는 지수 기준이라 월물이 없어, 그 시각 실제 시장의 주력 월물·만기·추정가를 따로 보여 줌
+  const monOf = (t) => Months.at(t || nowT()).front;
+  const md = (day) => day.slice(5).replace('-', '/');
+  function drawMonth(nt) {
+    const mo = Months.at(nt), fc = mo.front;
+    $('hMon').textContent = fc.short; $('hLev').textContent = S.inst + ' ' + fc.code;
+    $('hMon').title = '지금 주력 월물: ' + fc.sym + ' (' + fc.name + '), 만기 ' + fc.expDay;
+    $('hMonD').innerHTML = '<b>' + fc.sym + '</b> ' + fc.name + ' · 만기 ' + md(fc.expDay) + ' (D-' + Math.ceil(Months.daysLeft(fc, nt)) + ')' +
+      (mo.expiring ? ' <small class="warnc">· ' + mo.expiring.short + '(' + mo.expiring.code + ') ' + md(mo.expiring.expDay) + ' 만기, 롤오버 주간</small>' : '');
+    const ix = M.index || M.last, b = Months.basis(fc, nt, ix);
+    $('hFairL').textContent = fc.short + '(' + fc.code + ') 추정가';
+    $('hFair').textContent = b == null ? '-' : '≈ ' + fp(Math.round((ix + b) * 4) / 4) + ' (지수 +' + b.toFixed(0) + ')';
+    $('monNote').innerHTML = '월물 <b>' + fc.sym + '</b> ' + fc.name + ' · 만기 ' + md(fc.expDay) + ' (D-' + Math.ceil(Months.daysLeft(fc, nt)) + ')' +
+      (mo.expiring ? '<br><span class="warnc">' + mo.expiring.short + '(' + mo.expiring.code + ')은 ' + md(mo.expiring.expDay) + ' 만기 · 지금은 ' + fc.short + '이 주력</span>' : '');
+  }
+  function monthTag(t) {
+    const c = monOf(t), now = Months.at(nowT());
+    let s = '<span class="tag" title="' + c.name + ', 만기 ' + c.expDay + '">' + c.code + ' ' + c.short + '</span>';
+    if (c.code !== now.front.code) s += nowT() > c.exp ? ' <span class="tag wait" title="연습에서는 지수 가격으로 이어서 보유">' + c.short + ' 만기 지남 · 지금 ' + now.front.code + '</span>'
+      : ' <span class="tag wait" title="실제 시장이면 ' + c.expDay + ' 전에 ' + now.front.short + '(' + now.front.code + ')로 넘겨야 해요">롤오버 → ' + now.front.code + '</span>';
+    return s;
+  }
+
   let lastDir = 0;
   function drawHead(slow) {
     if (!M.last) return;
@@ -312,6 +335,7 @@
     $('hSessM').textContent = 'CME ' + (op ? '열림' : '휴장'); $('hSessM').className = 'sessm ' + (op ? 'up' : 'warnc');
     $('hSessT').textContent = (op ? '닫힐 때까지 ' : '열릴 때까지 ') + (nx - nt >= 86400e3 ? Math.floor((nx - nt) / 86400e3) + '일 ' : '') + hms((nx - nt) % 86400e3);
     $('hSpec').textContent = S.inst + ' · 1포인트 $' + S.spec.mult;
+    drawMonth(nt);
     const cb = $('closedBar');
     if (mode !== 'live' || op) cb.className = 'closedbar hide';
     else if (P.cmeOnly) { cb.className = 'closedbar'; $('closedTxt').textContent = 'CME 휴장 중이라 체결이 멈춰 있어요. 걸어 둔 주문은 ' + whenTxt(nx) + '(한국 시각) 장이 열리면 체결돼요.'; $('btnCmeT').textContent = '휴장 중에도 연습'; }
@@ -494,8 +518,16 @@
   function instModal() {
     const has = PS().length || S.orders.length;
     let inst = S.inst;
-    openModal('계약·증거금·수수료',
-      '<div class="seg"><button data-in="MNQ">MNQ 마이크로 (1포인트 $2)</button><button data-in="NQ">NQ E-mini (1포인트 $20)</button></div>' +
+    const nt0 = nowT(), mo0 = Months.at(nt0), ix0 = M.index || M.last;
+    const monRows = Months.list(nt0, 4).map((c) => {
+      const b = Months.basis(c, nt0, ix0), on = c.code === mo0.front.code;
+      return '<tr><td class="' + (on ? 'on' : '') + '">' + c.sym + '</td><td>' + c.name + (on ? ' <span class="tag">지금 주력</span>' : (mo0.expiring && c.code === mo0.expiring.code ? ' <span class="tag wait">곧 만기</span>' : '')) + '</td><td>' + md(c.rollDay) + '</td><td>' + md(c.expDay) + ' (D-' + Math.ceil(Months.daysLeft(c, nt0)) + ')</td><td class="n">' + (b == null ? '-' : '+' + b.toFixed(0)) + '</td></tr>';
+    }).join('');
+    openModal('계약·월물·증거금·수수료',
+      '<h4>월물(분기물 3·6·9·12월)</h4><table class="mont"><thead><tr><th>코드</th><th>월물</th><th>롤오버</th><th>만기</th><th>지수 대비</th></tr></thead><tbody>' + monRows + '</tbody></table>' +
+      '<p class="note">코드: H=3월 · M=6월 · U=9월 · Z=12월 + 연도 두 자리(예: NQH27 = 2027년 3월물). 만기는 그 달 셋째 금요일 미 동부 09:30(한국 밤 11:30, 미국 서머타임 때는 밤 10:30), 롤오버(주력이 다음 월물로 바뀜)는 그 주 월요일입니다(CME 롤 날짜). ' +
+      '이 앱 시세는 <b>나스닥100 지수를 따라가는 무기한 계약</b>이라 월물 구분이 없어요. 실제 월물 가격은 대략 <b>지수 + 만기까지 이자 차이</b>라서, 증권사 화면의 월물 가격과 비교할 땐 위 "지수 대비" 만큼 더해서 보세요(금리 ' + (Months.RATE * 100).toFixed(2) + '%, 배당 ' + (Months.DIV * 100).toFixed(2) + '% 가정 추정치). 기록에는 체결 시각의 주력 월물이 붙습니다.</p>' +
+      '<h4>계약 종류</h4><div class="seg"><button data-in="MNQ">MNQ 마이크로 (1포인트 $2)</button><button data-in="NQ">NQ E-mini (1포인트 $20)</button></div>' +
       (has ? '<p class="note">포지션·미체결이 있어 계약 종류는 못 바꿔요. 증거금·수수료는 바꿀 수 있어요.</p>' : '') +
       '<label class="sel">개시 증거금(1계약, $) <input id="inIm" inputmode="decimal"></label>' +
       '<label class="sel">유지 증거금(1계약, $) <input id="inMm" inputmode="decimal"></label>' +
@@ -520,7 +552,7 @@
   function drawModeBtns() {
     $('btnMode').textContent = S.inst + (S.inst === 'MNQ' ? ' 마이크로' : ' E-mini');
     $('btnLev2').textContent = '증거금 $' + fu(S.spec.im, 0);
-    $('hLev').textContent = S.inst;
+    $('hLev').textContent = S.inst + ' ' + monOf().code;
     $('acMode').textContent = 'USD · ' + S.inst + ' · 1포인트 $' + S.spec.mult;
     $('feeLine').textContent = '수수료 1계약 한쪽 $' + S.spec.fee + ' · 최소 가격 단위 0.25포인트($' + (0.25 * S.spec.mult) + ')';
   }
@@ -610,13 +642,13 @@
           td('상태', { filled: '체결', canceled: '취소', partial: '일부 체결 후 취소' }[o.status] + (o.why ? ' <span class="mut">(' + esc(o.why) + ')</span>' : '')) + '</tr>').join('') + '</tbody></table>';
     } else if (btab === 'fills') {
       v.innerHTML = !S.fills.length ? '<div class="empty">체결 내역이 없습니다</div>' :
-        '<table class="t"><thead><tr><th>시간</th><th>구분</th><th>방향</th><th>체결가</th><th>수량(계약)</th><th>수수료</th><th>실현 손익</th><th>역할</th></tr></thead><tbody>' +
-        S.fills.slice(0, 150).map((f) => '<tr>' + td('시간', dtm(f.t)) + td('구분', esc(f.act || '')) + td('방향', sideTxt(f.side) + (f.ps ? ' <span class="tag">' + sideName(f.ps) + '</span>' : '')) + td('체결가', fp(f.px), 'n') + td('수량', fq(f.qty), 'n') +
+        '<table class="t"><thead><tr><th>시간</th><th>월물</th><th>구분</th><th>방향</th><th>체결가</th><th>수량(계약)</th><th>수수료</th><th>실현 손익</th><th>역할</th></tr></thead><tbody>' +
+        S.fills.slice(0, 150).map((f) => '<tr>' + td('시간', dtm(f.t)) + td('월물', monOf(f.t).code) + td('구분', esc(f.act || '')) + td('방향', sideTxt(f.side) + (f.ps ? ' <span class="tag">' + sideName(f.ps) + '</span>' : '')) + td('체결가', fp(f.px), 'n') + td('수량', fq(f.qty), 'n') +
           td('수수료', fu(-f.fee), 'n') + td('실현 손익', f.pnl ? '<span class="' + cls(f.pnl) + '">' + fs(f.pnl) + '</span>' : '-', 'n') + td('역할', f.maker ? '메이커' : '테이커') + '</tr>').join('') + '</tbody></table>';
     } else if (btab === 'phist') {
       v.innerHTML = !S.posHist.length ? '<div class="empty">끝난 포지션이 없습니다</div>' :
-        '<table class="t"><thead><tr><th>종료</th><th>방향</th><th>계약</th><th>최대 수량</th><th>평균 진입</th><th>평균 정리</th><th>포인트</th><th>추매·정리</th><th>실현</th><th>수수료</th><th>순손익</th><th>판 중 최저</th><th>끝난 이유</th></tr></thead><tbody>' +
-        S.posHist.slice(0, 100).map((h) => '<tr>' + td('종료', dtm(h.closedAt)) + td('방향', sideTxt(h.side)) + td('계약', h.inst || '-') + td('최대 수량', fq(h.maxQty), 'n') +
+        '<table class="t"><thead><tr><th>종료</th><th>방향</th><th>계약</th><th>월물</th><th>최대 수량</th><th>평균 진입</th><th>평균 정리</th><th>포인트</th><th>추매·정리</th><th>실현</th><th>수수료</th><th>순손익</th><th>판 중 최저</th><th>끝난 이유</th></tr></thead><tbody>' +
+        S.posHist.slice(0, 100).map((h) => '<tr>' + td('종료', dtm(h.closedAt)) + td('방향', sideTxt(h.side)) + td('계약', h.inst || '-') + td('월물', monOf(h.openedAt || h.closedAt).code) + td('최대 수량', fq(h.maxQty), 'n') +
           td('평균 진입', fp(h.openAvg), 'n') + td('평균 정리', fp(h.closeAvg), 'n') + td('포인트', fs(h.points), 'n ' + cls(h.points)) + td('추매·정리', h.adds + '번 · ' + h.reduces + '번') + td('실현', fs(h.realized), 'n ' + cls(h.realized)) +
           td('수수료', fu(-h.fees), 'n') + td('순손익', '<b class="' + cls(h.net) + '">' + fs(h.net) + '</b>', 'n') + td('판 중 최저', fs(h.minPnl), 'n ' + cls(h.minPnl)) + td('이유', esc(h.how || '')) + '</tr>').join('') + '</tbody></table>';
     } else if (btab === 'bills') {
@@ -641,7 +673,7 @@
       v.innerHTML = '<table class="t"><thead><tr><th>종목</th><th>수량(계약)</th><th>현재가</th><th>진입가</th><th>강제 정리가</th><th>손익분기</th><th>본전(이번 판)</th><th>평가손익(증거금 대비)</th><th>증거금률</th><th>개시 증거금</th><th>빠른 정리</th><th>TP / SL</th><th></th></tr></thead><tbody>' +
         ps.map((p) => {
           const d = p.side, sideC = d === 'long' ? 'var(--up)' : 'var(--down)';
-          return '<tr data-ps="' + d + '">' + td('종목', '<span class="side" style="background:' + sideC + '"></span><b>' + S.inst + ' 나스닥100</b> ' + sideTxt(d) + ' <span class="tag">1포인트 $' + p.mult + '</span>', 'full') +
+          return '<tr data-ps="' + d + '">' + td('종목', '<span class="side" style="background:' + sideC + '"></span><b>' + S.inst + ' 나스닥100</b> ' + monthTag(p.openedAt) + ' ' + sideTxt(d) + ' <span class="tag">1포인트 $' + p.mult + '</span>', 'full') +
             td('수량', fq(p.qty), 'n') + td('현재가', '<span data-f="mark"></span>', 'n') + td('진입가', fp(p.entry), 'n') + td('강제 정리가', '<span data-f="liq" style="color:var(--warn)"></span>', 'n') +
             td('손익분기', '<span data-f="be"></span>', 'n') + td('본전(이번 판)', '<span data-f="rbe"></span>', 'n') + td('평가손익', '<span data-f="upl"></span>', 'n') + td('유지증거금률', '<span data-f="mr"></span>', 'n') +
             td('증거금', '<span data-f="im"></span>', 'n') +

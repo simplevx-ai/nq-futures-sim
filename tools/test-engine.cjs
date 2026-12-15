@@ -180,5 +180,22 @@ const book = (mid, extra) => Object.assign({ asks: [[mid + 0.25, 3], [mid + 0.5,
   ok(E.netPos(s).qty === 2, '낮은 매수 지정가는 가격이 내려오면 체결');
 }
 
+// 월물: 분기물·만기 셋째 금요일 09:30(미 동부)·롤오버 월요일
+{
+  const Mo = require('../js/months.js');
+  const T = (s) => Date.parse(s);
+  ok(Mo.contract(2026, 12).expDay === '2026-12-18' && Mo.contract(2026, 12).rollDay === '2026-12-14', '12월물 만기 12-18·롤 12-14');
+  ok(Mo.contract(2027, 3).sym === 'NQH27' && Mo.contract(2027, 3).expDay === '2027-03-19', '3월물 코드 NQH27·만기 03-19');
+  ok(new Date(Mo.contract(2026, 12).exp).toISOString() === '2026-12-18T14:30:00.000Z', '12월 만기 = 동부 09:30(겨울)');
+  ok(new Date(Mo.contract(2027, 3).exp).toISOString() === '2027-03-19T13:30:00.000Z', '3월 만기 = 동부 09:30(서머타임)');
+  ok(Mo.at(T('2026-12-11T15:00:00Z')).front.code === 'Z26', '롤 전에는 12월물 주력');
+  const a = Mo.at(T('2026-12-15T03:00:00Z'));
+  ok(a.front.code === 'H27' && a.expiring.code === 'Z26', '롤 주간: 주력 3월물, 12월물은 곧 만기');
+  ok(Mo.at(T('2026-12-18T14:31:00Z')).expiring === null, '만기 지나면 곧 만기 표시 없음');
+  ok(Mo.at(T('2027-03-15T05:00:00Z')).front.code === 'M27', '3월 롤 뒤 6월물');
+  const b = Mo.basis(a.front, T('2026-12-15T03:00:00Z'), 26000);
+  ok(b > 150 && b < 300, '3월물 추정 차이 수백 포인트 이내 ' + b.toFixed(1));
+}
+
 console.log(n - bad + '/' + n + ' 통과');
 process.exit(bad ? 1 : 0);

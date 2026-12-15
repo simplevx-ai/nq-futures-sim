@@ -15,11 +15,13 @@
 <header class="bar">
   <div class="brand"><img src="icons/icon-192.png" alt=""><span>나스닥 선물 연습</span><em>모의</em></div>
   <button class="inst" id="instBtn" title="종목">
-    <span class="coin nq">NQ</span><b>나스닥100 선물</b><small>CME식</small><span class="lv" id="hLev">MNQ</span>
+    <span class="coin nq">NQ</span><b>나스닥100 선물</b><small id="hMon" title="지금 주력 월물">CME식</small><span class="lv" id="hLev">MNQ</span>
   </button>
   <div class="last"><b id="hLast">-</b><span id="hChg">-</span><span id="hSessM" class="sessm"></span></div>
   <dl class="stats">
     <div><dt>CME 장</dt><dd><span id="hSess">-</span> <small id="hSessT"></small></dd></div>
+    <div><dt>지금 주력 월물</dt><dd id="hMonD">-</dd></div>
+    <div><dt id="hFairL">월물 추정가</dt><dd id="hFair" title="지수 + 만기까지 이자 차이(추정). 실제 월물 가격과 조금 다를 수 있음">-</dd></div>
     <div><dt>나스닥100 지수(오라클)</dt><dd id="hIdx">-</dd></div>
     <div><dt>계약</dt><dd id="hSpec">-</dd></div>
     <div><dt>24시간 최고</dt><dd id="hHigh">-</dd></div>
@@ -82,6 +84,7 @@
   <aside class="panel orderp">
     <div class="otabs"><button data-oc="open" class="on">개시</button><button data-oc="close">종료</button></div>
     <div class="mrow two"><button id="btnMode" title="계약 종류(NQ·MNQ)">MNQ</button><button id="btnLev2" title="증거금·수수료">증거금</button></div>
+    <div class="monnote" id="monNote" title="지금 실제 시장에서 주력인 월물(시세는 지수 기준)"></div>
     <div class="ktabs"><button data-k="limit" class="on">지정가</button><button data-k="market">시장가</button><button data-k="trigger">조건부</button></div>
 
     <div class="fld" id="fTrig"><span>조건 가격</span><input id="inTrig" inputmode="decimal" autocomplete="off"></div>
@@ -149,11 +152,12 @@
 
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js" crossorigin="anonymous"></script>
 <script src="js/engine.js"></script>
+<script src="js/months.js"></script>
 <script src="js/feed.js"></script>
 <script src="js/chart.js"></script>
 <script src="js/replay.js"></script>
 <script src="updater.js"></script>
-<script>const APP_VERSION = '0.2.2';</script>
+<script>const APP_VERSION = '0.2.3';</script>
 <script src="js/app.js"></script>
 </body>
 </html>
