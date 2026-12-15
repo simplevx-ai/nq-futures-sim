@@ -4,7 +4,7 @@
 // 계산 방식
 //  - 수량은 계약 수(정수). 손익 = 가격 차이(포인트) × 계약 수 × 1포인트 가치(NQ 20달러, MNQ 2달러).
 //  - 증거금은 비율이 아니라 1계약당 정해진 금액(개시 증거금·유지 증거금). 계좌는 하나로 묶임(교차).
-//  - 계좌 담보(지갑 + 평가손익)가 유지 증거금 합 아래로 내려가면 모두 강제 정리(증권사 자동 청산과 같음).
+//  - 강제 정리는 계좌 돈(지갑 + 평가손익)이 0원이 될 때만(사장님 기준 12-15). 유지 증거금 아래는 경고만.
 //  - 수수료는 1계약 한쪽(들어갈 때·나올 때 따로)마다 정해진 금액.
 //  - 시장가는 기본으로 최우선 호가에 전부 체결(나스닥 선물은 호가가 두꺼움). 설정에서 '호가 먹기'로 바꾸면 호가창을 따라 미끄러짐.
 //  - 지정가는 실제 체결 가격이 내 가격을 "뚫거나(기본)" "닿으면" 체결된 것으로 본다.
@@ -72,15 +72,15 @@
   function equity(s, mark) { return s.cash + upnlAll(s, mark); }
   // 새로 쓸 수 있는 돈: 지갑 + 평가손익 − 개시 증거금 − 주문 증거금 (선물 계좌는 평가이익도 담보로 씀)
   function available(s, mark) { return Math.max(0, equity(s, mark) - im(s) - frozen(s)); }
-  // 증거금률: 담보 ÷ 유지 증거금 — 100% 아래로 가면 강제 정리
+  // 증거금률: 담보 ÷ 유지 증거금 — 100% 아래면 경고(실제 증권사라면 마진콜). 강제 정리는 0원에서.
   function marginRatio(s, mark) { const m = mm(s); return m > 0 ? equity(s, mark) / m : null; }
 
-  // 예상 강제 정리 가격: 지갑 + 손익 = 유지 증거금이 되는 가격
+  // 예상 강제 정리 가격: 지갑 + 손익 = 0원이 되는 가격(돈을 충전하면 멀어짐)
   function liqPrice(s, p) {
     p = p || netPos(s);
     if (!p) return null;
     const d = sgn(p.side), q = p.qty, m = p.mult;
-    const px = p.entry + d * (q * s.spec.mm - s.cash) / (q * m);
+    const px = p.entry - d * s.cash / (q * m);
     return px > 0 && isFinite(px) ? px : null;
   }
   // 손익분기: 진입가 + 들어갈 때·나올 때 수수료
@@ -136,7 +136,9 @@
       id: p.id, side: p.side, inst: p.inst, openedAt: p.openedAt, closedAt: t,
       maxQty: p.maxQty, openAvg: p.openCost / Math.max(p.openQty, EPS), closeAvg: p.closeQty > 0 ? p.closeCost / p.closeQty : null,
       realized: p.realized, fees: p.fees, funding: 0, net, how: how || '정리', adds: p.adds, reduces: p.reduces,
-      minPnl: p.minPnl, maxPnl: p.maxPnl, points: p.closeQty > 0 ? sgn(p.side) * (p.closeCost / p.closeQty - p.openCost / Math.max(p.openQty, EPS)) : 0,
+      minPnl: p.minPnl, maxPnl: p.maxPnl,
+      // 매매 복기용 추가 기록(12-15)
+      lots: (p.lots || []).slice(0, 50), sl: p.sl, tp: p.tp, slEver: !!(p.slEver || p.sl != null), eq0: p.eq0, liq0: p.liq0, points: p.closeQty > 0 ? sgn(p.side) * (p.closeCost / p.closeQty - p.openCost / Math.max(p.openQty, EPS)) : 0,
     });
     if (s.posHist.length > 300) s.posHist.length = 300;
     s.pos[p.side] = null;
@@ -185,7 +187,9 @@
     s.fills.unshift({ t, side, ps: dir, qty, px, fee, pnl: 0, maker: !!f.maker, act: p.adds === 1 ? '진입' : p.adds + '차 추매', oid: f.oid || '' });
     bill(s, t, '수수료', -fee);
     if (f.tp != null) p.tp = f.tp;
-    if (f.sl != null) p.sl = f.sl;
+    if (f.sl != null) { p.sl = f.sl; p.slEver = true; }
+    // 12-15 매매 복기용: 처음 들어갈 때 계좌 돈·청산가 기록
+    if (p.adds === 1 && p.eq0 == null) { p.eq0 = equity(s, px); p.liq0 = liqPrice(s, p); }
     return fee;
   }
 
@@ -378,13 +382,23 @@
     execMarket(s, ord, mkt, t);
   }
 
-  // 가격이 바뀔 때: 최저·최고 손익 기록, 유지 증거금 아래면 강제 정리
+  // 가격이 바뀔 때: 최저·최고 손익 기록, 계좌 돈이 0원 이하면 강제 정리
   function onMark(s, mark, mkt) {
     const t = mkt.t || Date.now();
     for (const p of list(s)) { const rp = roundPnl(s, mark, p); p.minPnl = Math.min(p.minPnl, rp); p.maxPnl = Math.max(p.maxPnl, rp); }
-    const r = marginRatio(s, mark);
-    if (r != null && r <= 1) return liquidate(s, mark, t);
+    if (list(s).length && equity(s, mark) <= 0) return liquidate(s, mark, t);
     return null;
+  }
+
+  // 주문 전 미리 보기: 이 주문이 체결되면 청산가가 얼마가 되는지(복사본에서 계산, 실제 계좌는 안 바뀜)
+  function previewLiq(s, side, qty, px) {
+    if (!(qty > 0 && px > 0)) return null;
+    try {
+      const c = structuredClone(s);
+      applyFill(c, { side, qty, px, maker: false, t: Date.now() });
+      const p = netPos(c);
+      return p ? liqPrice(c, p) : null;
+    } catch (e) { return null; }
   }
 
   // 강제 정리: 포지션을 지금 가격에 모두 정리. 선물 계좌는 남은 돈을 잃지 않는다(모자라면 지갑이 마이너스가 될 수 있음).
@@ -428,7 +442,7 @@
 
   const api = {
     QSTEP, TICK, SPECS, create, migrate, list, netPos, targetOf, upnl, upnlAll, im, mm, frozen, equity, available, marginRatio,
-    liqPrice, breakEven, roundBreakEven, roundPnl, maxQty, walkBook, applyFill, place, cancel, cancelAll,
+    liqPrice, previewLiq, breakEven, roundBreakEven, roundPnl, maxQty, walkBook, applyFill, place, cancel, cancelAll,
     onTrade, sweep, onMark, deposit, invested, setInst, setSpec, floorQ, roundTick,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
