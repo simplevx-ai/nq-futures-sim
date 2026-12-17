@@ -16,11 +16,11 @@
   const TICK = 0.25; // NQ·MNQ 최소 가격 단위(틱) = 0.25포인트. 틱 가치 = 0.25 × 1포인트 가치(NQ $5.00, MNQ $0.50)
   // 기본 규격(설정에서 바꿀 수 있음)
   //  - 1포인트 가치: CME 계약 규격(NQ 20달러, MNQ 2달러)
-  //  - 증거금: 바차트 NQU26(2026-09월물) 개시 40,541 / 유지 36,856달러, MNQ는 그 1/10
+  //  - 증거금: 바차트 NQH27(2027-03월물, 2026-12-18 확인) 개시 46,125 / 유지 41,932달러, MNQ는 그 1/10
   //  - 수수료: 닌자트레이더 무료 요금제 증권사 수수료(한쪽, 1계약) NQ 1.29 / MNQ 0.39달러 — 거래소·청산 수수료는 따로라 실제는 조금 더 큼
   const SPECS = {
-    NQ: { name: 'NQ', title: 'E-mini 나스닥100', mult: 20, im: 40541, mm: 36856, fee: 1.29 },
-    MNQ: { name: 'MNQ', title: '마이크로 E-mini 나스닥100', mult: 2, im: 4054, mm: 3686, fee: 0.39 },
+    NQ: { name: 'NQ', title: 'E-mini 나스닥100', mult: 20, im: 46125, mm: 41932, fee: 1.29 },
+    MNQ: { name: 'MNQ', title: '마이크로 E-mini 나스닥100', mult: 2, im: 4613, mm: 4193, fee: 0.39 },
   };
 
   const floorQ = (x) => Math.floor(x + 1e-6);
@@ -43,6 +43,11 @@
     if (s && s.fillV !== 2) { s.fillRule = 'touch'; s.fillV = 2; }
     // 용어 바꿈(v0.2.6): 옛 기록의 '강제 정리' → '강제청산'
     if (s) { for (const f of s.fills || []) if (f.act === '강제 정리') f.act = '강제청산'; for (const h of s.posHist || []) for (const k of ['how', 'why']) if (h[k] === '강제 정리') h[k] = '강제청산'; }
+    // 증거금 기본값 바꿈(v0.2.7): 옛 기본값(9월물) 그대로면 새 기본값으로, 직접 바꾼 값은 그대로
+    if (s && s.spec) {
+      const OLD = { NQ: [40541, 36856], MNQ: [4054, 3686] }[s.spec.name], NEW = SPECS[s.spec.name];
+      if (OLD && NEW && s.spec.im === OLD[0] && s.spec.mm === OLD[1]) { s.spec.im = NEW.im; s.spec.mm = NEW.mm; }
+    }
     return s;
   }
 

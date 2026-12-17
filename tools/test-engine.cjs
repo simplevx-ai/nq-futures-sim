@@ -9,16 +9,16 @@ const book = (mid, extra) => Object.assign({ asks: [[mid + 0.25, 3], [mid + 0.5,
 // 1) MNQ 시장가 롱: 최우선 매도호가에 체결, 계약당 수수료, 1포인트 $2
 {
   const s = E.create(50000, 'MNQ');
-  ok(s.spec.mult === 2 && s.spec.im === 4054 && s.spec.fee === 0.39, 'MNQ 기본 규격');
+  ok(s.spec.mult === 2 && s.spec.im === 4613 && s.spec.fee === 0.39, 'MNQ 기본 규격');
   const r = E.place(s, { kind: 'market', side: 'buy', qty: 2 }, book(26000));
   ok(r.ok, '시장가 진입');
   const p = E.netPos(s);
   ok(p && p.qty === 2 && near(p.entry, 26000.25), '최우선 호가 체결 ' + (p && p.entry));
   ok(near(s.cash, 50000 - 2 * 0.39), '수수료 2계약×0.39');
   ok(near(E.upnl(p, 26010.25), 10 * 2 * 2), '평가손익 10포인트×2계약×$2 = 40');
-  ok(near(E.im(s), 2 * 4054) && near(E.mm(s), 2 * 3686), '증거금');
+  ok(near(E.im(s), 2 * 4613) && near(E.mm(s), 2 * 4193), '증거금');
   const L = E.liqPrice(s);
-  ok(near(E.marginRatio(s, L), 1, 1e-9), '강제청산가에서 증거금률 100% (' + L + ')');
+  ok(near(E.equity(s, L), 0, 1e-6), '강제청산가에서 담보 0원 (' + L + ')');
   ok(near(E.breakEven(s), 26000.25 + 2 * 0.39 / 2), '손익분기');
 }
 
@@ -129,11 +129,19 @@ const book = (mid, extra) => Object.assign({ asks: [[mid + 0.25, 3], [mid + 0.5,
   E.place(s, { kind: 'market', side: 'buy', qty: 1 }, book(26000));
   E.place(s, { kind: 'limit', side: 'buy', qty: 1, px: 25000 }, book(26000));
   const L = E.liqPrice(s);
-  ok(L > 25000 && L < 26000, '강제청산가 ' + L);
+  ok(L > 23000 && L < 24000, '강제청산가(담보 0원) ' + L);
   ok(!E.onMark(s, L + 1, book(L + 1)), '정리가 위에서는 그대로');
   const r = E.onMark(s, L - 0.25, book(L - 0.25));
   ok(r && r.liq && !E.netPos(s) && !s.orders.length, '강제청산 + 미체결 취소');
   ok(s.posHist[0].how === '강제청산', '기록');
+}
+
+// 10-1) 옛 기본 증거금(9월물)은 새 기본값으로, 직접 바꾼 값은 그대로
+{
+  const a = E.create(50000, 'NQ'); a.spec.im = 40541; a.spec.mm = 36856; E.migrate(a);
+  ok(a.spec.im === 46125 && a.spec.mm === 41932, '옛 기본 증거금 → 새 기본값');
+  const b = E.create(50000, 'MNQ'); b.spec.im = 5000; b.spec.mm = 4500; E.migrate(b);
+  ok(b.spec.im === 5000 && b.spec.mm === 4500, '직접 바꾼 증거금은 그대로');
 }
 
 // 11) CME 휴장: 시장가 막기, 지정가는 걸리기만
@@ -156,7 +164,7 @@ const book = (mid, extra) => Object.assign({ asks: [[mid + 0.25, 3], [mid + 0.5,
 // 13) 계약 바꾸기·규격 바꾸기·충전
 {
   const s = E.create(50000, 'MNQ');
-  ok(E.setInst(s, 'NQ').ok && s.spec.mult === 20 && s.spec.im === 40541, 'NQ로 바꾸기');
+  ok(E.setInst(s, 'NQ').ok && s.spec.mult === 20 && s.spec.im === 46125, 'NQ로 바꾸기');
   ok(!E.setSpec(s, { im: 100, mm: 200 }).ok, '개시 < 유지 막기');
   ok(E.setSpec(s, { im: 20000, mm: 18000 }).ok && E.maxQty(s, 'buy', 26000, 26000) === 2, '데이 증거금으로 바꾸면 2계약');
   E.place(s, { kind: 'market', side: 'buy', qty: 1 }, book(26000));

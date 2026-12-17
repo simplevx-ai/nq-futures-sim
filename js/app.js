@@ -535,7 +535,7 @@
       '<label class="sel">개시 증거금(1계약, $) <input id="inIm" inputmode="decimal"></label>' +
       '<label class="sel">유지 증거금(1계약, $) <input id="inMm" inputmode="decimal"></label>' +
       '<label class="sel">수수료(1계약 한쪽, $) <input id="inFee" inputmode="decimal"></label>' +
-      '<p class="note">기본값: 증거금은 바차트 NQ 2026-09월물(개시 $40,541 / 유지 $36,856), MNQ는 그 1/10. 수수료는 닌자트레이더 무료 요금제 증권사 몫(NQ $1.29, MNQ $0.39)이고 거래소·청산 수수료는 따로라 실제는 조금 더 큽니다. 증권사 데이 트레이딩 증거금은 훨씬 낮을 수 있어요 — 쓰는 증권사 값으로 바꿔 넣으세요.</p>' +
+      '<p class="note">기본값: 증거금은 바차트 NQ 2027-03월물(2026-12-18 확인, 개시 $46,125 / 유지 $41,932), MNQ는 그 1/10. 수수료는 닌자트레이더 무료 요금제 증권사 몫(NQ $1.29, MNQ $0.39)이고 거래소·청산 수수료는 따로라 실제는 조금 더 큽니다. 증권사 데이 트레이딩 증거금은 훨씬 낮을 수 있어요 — 쓰는 증권사 값으로 바꿔 넣으세요.</p>' +
       '<button class="go" id="inGo">저장</button><button class="ghost" id="inDef">기본값으로</button>');
     const fill = (sp) => { $('inIm').value = sp.im; $('inMm').value = sp.mm; $('inFee').value = sp.fee; };
     const draw = () => document.querySelectorAll('[data-in]').forEach((b) => b.classList.toggle('on', b.dataset.in === inst));
