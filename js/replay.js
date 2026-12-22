@@ -1,4 +1,4 @@
-// 과거 차트 재생 시계: 고른 시각부터 하이퍼리퀴드 XYZ100 봉을 받아, 봉 하나를 체결 4번(시가→저가/고가→종가)으로 풀어 흘려보낸다.
+// 과거 차트 재생 시계: 고른 시각부터 하이퍼리퀴드 XYZ100 봉(또는 집 PC 10년 자료 — hist.js)을 받아, 봉 하나를 체결 4번(시가→저가/고가→종가)으로 풀어 흘려보낸다.
 // 하이퍼리퀴드는 봉마다 최근 5000개만 주므로 시작 시각에 따라 1분봉(약 3일)·5분봉(약 17일)·15분봉(약 52일)·1시간봉(약 7달)을 쓴다.
 // 화면과 상관없이 '틱'만 만든다. 받는 쪽(app.js)이 엔진·차트·호가에 넣는다.
 //  - 양봉은 시가→저가→고가→종가, 음봉은 시가→고가→저가→종가 순서로 움직였다고 본다(1분 안의 순서는 알 수 없어서).
@@ -16,18 +16,21 @@ const Replay = (() => {
     return { t: 0, speed: 60, playing: false, buf: [], bar: MIN, tfName: '1m', loadingTo: 0, loading: false, end: false, cache: new Map(), queue: [], h: null, lastReal: 0 };
   }
 
-  // 1분봉 더 받기(앞으로 100개씩)
+  // 봉 받는 곳: 'hl' 하이퍼리퀴드(최근) | 'file' 집 PC 10년 자료(hist.js)
+  const get = (tf, from) => (st.src === 'file' ? Hist.range(tf, from) : Feed.range(tf, from));
+  const limit = () => (st.src === 'file' ? Hist.to - st.bar : Date.now() - st.bar);
+  // 봉 더 받기(앞으로 최대 500개씩)
   async function load() {
     if (!st || st.loading || st.end) return;
     st.loading = true;
     const my = st;
     try {
-      const from = st.loadingTo;
-      if (from > Date.now() - st.bar) { st.end = true; return; }
-      const cs = await Feed.range(st.tfName, from);
+      const from = st.loadingTo, lim = limit();
+      if (from > lim) { st.end = true; return; }
+      const cs = await get(st.tfName, from);
       if (my !== st) return;
       const fresh = cs.filter((c) => c.time >= from && c.done !== false);
-      if (!fresh.length) { st.loadingTo = from + 500 * st.bar; if (st.loadingTo > Date.now() - st.bar) st.end = true; return; }
+      if (!fresh.length) { st.loadingTo = from + 500 * st.bar; if (st.loadingTo > lim) st.end = true; return; }
       for (const c of fresh) { st.buf.push(c); st.cache.set(c.time, c); }
       st.loadingTo = fresh[fresh.length - 1].time + st.bar;
     } catch (e) {
@@ -82,6 +85,7 @@ const Replay = (() => {
     st = emptyState();
     st.h = handlers;
     st.tfName = (opts && opts.tf) || '1m'; st.bar = Feed.TF_MS[st.tfName];
+    st.src = (opts && opts.src) || 'hl';
     st.t = startMs;
     st.loadingTo = Math.floor(startMs / st.bar) * st.bar;
     st.speed = (opts && opts.speed) || 60;
@@ -104,7 +108,7 @@ const Replay = (() => {
     if (!st) return;
     for (let t = a; t < b;) {
       if (st.cache.has(t)) { t += st.bar; continue; }
-      const cs = await Feed.range(st.tfName, t);
+      const cs = await get(st.tfName, t);
       if (!st) return;
       if (!cs.length) break;
       for (const c of cs) if (c.time < b && !st.cache.has(c.time)) st.cache.set(c.time, c);
@@ -115,6 +119,6 @@ const Replay = (() => {
   return {
     start, stop, play, setSpeed, stepTo, m1Cached, fetchM1, pathOf, OFF,
     get on() { return !!st; }, get t() { return st ? st.t : 0; }, get playing() { return !!(st && st.playing); },
-    get speed() { return st ? st.speed : 0; }, get bar() { return st ? st.bar : MIN; }, get tfName() { return st ? st.tfName : '1m'; }, get waiting() { return !!(st && st.playing && !st.queue.length && !st.buf.length && !st.end); }, get ended() { return !!(st && st.end && !st.buf.length && !st.queue.length); },
+    get speed() { return st ? st.speed : 0; }, get bar() { return st ? st.bar : MIN; }, get src() { return st ? st.src : 'hl'; }, get tfName() { return st ? st.tfName : '1m'; }, get waiting() { return !!(st && st.playing && !st.queue.length && !st.buf.length && !st.end); }, get ended() { return !!(st && st.end && !st.buf.length && !st.queue.length); },
   };
 })();

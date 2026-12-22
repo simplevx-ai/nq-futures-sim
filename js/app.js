@@ -383,7 +383,7 @@
     updateOrderInfo();
   });
   function drawTrades() {
-    $('trades').innerHTML = M.trades.slice(0, 30).map((t) => '<div class="lv3"><span class="' + (t.side === 'buy' ? 'up' : 'down') + '">' + fp(t.px) + '</span><span>' + fbq(t.qty) + '</span><span>' + tm(t.ts) + '</span></div>').join('');
+    $('trades').innerHTML = M.trades.slice(0, 30).map((t) => '<div class="lv3"><span class="' + (t.side === 'buy' ? 'up' : 'down') + '">' + fp(t.px) + '</span><span>' + (t.qty ? fbq(t.qty) : '-') + '</span><span>' + tm(t.ts) + '</span></div>').join('');
   }
   document.querySelectorAll('[data-bt]').forEach((b) => b.onclick = () => {
     document.querySelectorAll('[data-bt]').forEach((x) => x.classList.toggle('on', x === b));
@@ -905,7 +905,7 @@
     }
     dirtyAcct = true; dirtyHead = true;
   }
-  async function histN(tf, end) { return Feed.history(tf, end); }
+  const histN = (tf, end) => (mode === 'replay' && Replay.src === 'file' ? Hist.history(tf, end) : Feed.history(tf, end));
   let rpLoadSeq = 0;
   async function loadReplayChart() {
     if (!hasChart) return;
@@ -920,7 +920,7 @@
       const parts = Replay.m1Cached(b0, m0);
       if (curMin && curMin.time >= b0) parts.push(curMin);
       if (parts.length) bars.push({ time: b0, open: parts[0].open, high: Math.max(...parts.map((x) => x.high)), low: Math.min(...parts.map((x) => x.low)), close: parts[parts.length - 1].close, volume: parts.reduce((a, x) => a + x.volume, 0) });
-      Chart.setBars(bars, tfMs, (oldest) => Feed.history(tf, oldest));
+      Chart.setBars(bars, tfMs, (oldest) => histN(tf, oldest));
       Chart.setMA(P.ma); drawLines(); Chart.setFills(S.fills);
       legend(Chart.lastBar(), Chart.maAt(Chart.barsCount - 1));
     } catch (e) { $('legend').textContent = '과거 차트를 받지 못했어요(' + e.message + ')'; }
@@ -934,13 +934,15 @@
     $('rpClock').textContent = kst(Replay.t) + ':' + p2(new Date(Replay.t).getSeconds());
     $('rpPlay').textContent = Replay.playing ? '⏸ 멈춤' : '▶ 재생';
     $('rpPlay').classList.toggle('on', Replay.playing);
-    $('rpMsg').textContent = Replay.ended ? '지금 시각까지 왔어요' : Replay.waiting ? '과거 시세 받는 중…' : barName(Replay.tfName) + '으로 재생' + (cmeOpen(Replay.t) ? '' : ' · CME 휴장');
+    $('rpMsg').textContent = Replay.ended ? (Replay.src === 'file' ? '집 PC 자료 끝까지 왔어요' : '지금 시각까지 왔어요') : Replay.waiting ? '과거 시세 받는 중…' : barName(Replay.tfName) + '으로 재생' + (Replay.src === 'file' ? ' · 10년 자료' : '') + (cmeOpen(Replay.t) ? '' : ' · CME 휴장');
     dirtyHead = true;
   }
-  async function enterReplay(startMs, fresh, bal) {
+  // want = 'file'이면 집 PC 10년 자료를 먼저 씀(이어서 하기). 하이퍼리퀴드 1분봉이 없는 옛 시각은 자료가 연결돼 있으면 그쪽 1분봉으로
+  async function enterReplay(startMs, fresh, bal, want) {
     if (catching) { toast('잠깐만요', '꺼져 있던 동안을 맞추는 중이에요', 'warn'); return; }
-    const rtf = Feed.bestBar(startMs);
-    if (!rtf) { toast('그 시각은 너무 오래됐어요', kst(Feed.oldest('1h') + 3600e3) + ' 이후로 골라 주세요', 'warn'); return; }
+    let rtf = Feed.bestBar(startMs), src = 'hl';
+    if ((want === 'file' || rtf !== '1m') && Hist.covers(startMs)) { rtf = '1m'; src = 'file'; }
+    if (!rtf) { toast('그 시각은 집 PC 10년 자료가 있어야 해요', '재생 창에서 차트자료 폴더를 연결해 주세요(' + kst(Feed.oldest('1h') + 3600e3).slice(0, 10) + ' 이후는 연결 없이 1시간봉)', 'warn'); return; }
     saveNow();
     const bms = Feed.TF_MS[rtf];
     startMs = Math.floor(startMs / bms) * bms;
@@ -949,12 +951,13 @@
       SR = Object.assign(Engine.create(bal || 50000, SL.inst), keep);
       RS = { startMs, t: startMs };
     }
+    RS.src = src;
     mode = 'replay'; S = SR;
     Feed.stop();
     document.body.classList.add('replaying');
     $('rbar').classList.remove('hide');
     $('hDot').className = 'dot replay'; $('hDot').title = '과거 재생 중';
-    $('hSrc').textContent = '과거 재생'; $('fSrc').textContent = '하이퍼리퀴드 XYZ100 과거 ' + barName(rtf);
+    $('hSrc').textContent = '과거 재생'; $('fSrc').textContent = src === 'file' ? 'HistData 나스닥100 지수 1분봉(집 PC 10년 자료)' : '하이퍼리퀴드 XYZ100 과거 ' + barName(rtf);
     M.asks = []; M.bids = []; M.trades = []; M.last = 0; M.prevLast = 0; M.mark = 0; M.index = 0; M.tick = null; curMin = null;
     posKey = ''; lotsOpen.clear(); afterChange(); drawModeBtns(); setOC(P.oc);
     // 차트 봉이 재생 봉보다 짧으면 맞춰 줌(그보다 촘촘한 과거 봉이 없어서)
@@ -963,12 +966,12 @@
     await Replay.start(startMs, {
       onTick: replayTick,
       onClock: (t) => { rpClock(t); if (RS) RS.t = Replay.t; },
-      onEnd: () => toast('재생 끝', '지금 시각까지 왔어요. 실시간으로 돌아가려면 나가기를 누르세요.', ''),
+      onEnd: () => toast('재생 끝', (src === 'file' ? '집 PC 자료 끝(' + kst(Hist.to) + ')까지 왔어요.' : '지금 시각까지 왔어요.') + ' 실시간으로 돌아가려면 나가기를 누르세요.', ''),
       onError: (e) => toast('과거 시세를 못 받았어요', e.message + ' · 잠시 뒤 다시 시도합니다', 'warn'),
-    }, { speed: P.rpSpeed || 60, tf: rtf });
+    }, { speed: P.rpSpeed || 60, tf: rtf, src });
     Replay.stepTo(startMs);
     await loadReplayChart();
-    toast('과거 재생 시작', kst(startMs) + '부터 · ' + barName(rtf) + ' · ▶ 재생을 누르세요', 'ok');
+    toast('과거 재생 시작', kst(startMs) + '부터 · ' + barName(rtf) + (src === 'file' ? '(10년 자료)' : '') + ' · ▶ 재생을 누르세요', 'ok');
   }
   function exitReplay() {
     if (mode !== 'replay') return;
@@ -982,34 +985,97 @@
     startFeed();
     catchUp();
   }
+  // 10년 자료 연결 상태 한 줄
+  function histLine() {
+    const h = Hist.status();
+    if (h.state === 'ok') return '<b class="up">연결됨</b> · ' + kst(h.from).slice(0, 10) + ' ~ ' + kst(h.to).slice(0, 10) + ' (연도 파일 ' + h.years.length + '개)';
+    if (h.state === 'ask') return '폴더를 기억하고 있어요 · 쓸 때 <b>허용</b>을 한 번 눌러 주세요';
+    return '연결 안 됨';
+  }
+  function histBox() {
+    const h = Hist.status();
+    return '<div class="rp-src"><b>10년 자료(집 PC)</b>: <span id="hiState">' + histLine() + '</span><br>' +
+      '집 PC의 <b>클로드\\차트자료\\나스닥</b> 폴더(NAS100_1분_연도.csv.gz)를 이 브라우저 안에서만 읽어요. 자료는 어디에도 올리지 않아요. 연결하면 2016-12부터 <b>1분봉</b>으로 재생돼요(연결 없이는 최근 3일만 1분봉). HistData 나스닥100 <b>지수</b>라 선물(NQ)과 보통 0.1~0.3% 차이가 나고, 거래량은 없어요.</div>' +
+      (h.can ? '<button class="go alt" id="hiPick">' + (h.state === 'ok' ? '다른 폴더 고르기' : h.state === 'ask' ? '폴더 허용·연결' : '차트자료 폴더 연결') + '</button>'
+        : '<label class="go alt hi-file">연도 파일 고르기(여러 개)<input type="file" id="hiFiles" multiple accept=".gz" hidden></label>');
+  }
+  // 10년 자료 쓸 준비(누른 직후에 부름). 안 되면 알림
+  async function histReady() {
+    try { if (await Hist.prepare()) return true; toast('10년 자료를 못 열었어요', '폴더 읽기를 허용해 주세요', 'warn'); }
+    catch (e) { toast('10년 자료를 못 열었어요', e.message, 'warn'); }
+    return false;
+  }
   function replayModal() {
     if (mode === 'replay') { exitReplay(); return; }
-    const now = Date.now(), first = Feed.oldest('1h') + 3600e3;
+    const now = Date.now(), first = Feed.oldest('1h') + 3600e3, H0 = Date.UTC(2016, 11, 1);
     const def = new Date(now - 2 * 86400e3);
     const dIso = (d) => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
-    openModal('과거 차트 재생 연습', '<p>고른 시각부터 실제 시세(하이퍼리퀴드 XYZ100 = 나스닥100) 봉으로 차트·호가·체결을 다시 흘려보내며 연습합니다. <b>실시간 계좌와 따로인 재생 계좌</b>를 씁니다.</p>' +
-      '<p class="note">받을 수 있는 과거: 최근 약 3일은 1분봉, 약 17일은 5분봉, 약 52일은 15분봉, ' + kst(first).slice(0, 10) + '부터는 1시간봉. 오래될수록 봉이 굵어져요. 호가창은 가상(0.25포인트 간격)입니다.</p>' +
-      (RS && SR ? '<button class="go" id="rpCont">이어서 하기 · ' + kst(RS.t) + ' (재생 계좌 포지션 ' + Engine.list(SR).length + '개 · 잔고 $' + fu(SR.cash) + ')</button><p class="note">또는 새로 시작:</p>' : '') +
-      '<div class="seg"><button data-ago="1">1일 전</button><button data-ago="3">3일 전</button><button data-ago="7">1주 전</button><button data-ago="30">1달 전</button><button data-ago="90">3달 전</button><button data-ago="rand">무작위</button></div>' +
-      '<label class="sel">날짜 <input type="date" id="rpD" value="' + dIso(def) + '" min="' + dIso(new Date(first)) + '" max="' + dIso(new Date(now)) + '"></label>' +
+    openModal('과거 차트 재생 연습', '<p>고른 시각부터 실제 시세 봉으로 차트·호가·체결을 다시 흘려보내며 연습합니다. <b>실시간 계좌와 따로인 재생 계좌</b>를 씁니다.</p>' +
+      '<p class="note">하이퍼리퀴드 XYZ100(=나스닥100): 최근 약 3일은 1분봉, 약 17일은 5분봉, 약 52일은 15분봉, ' + kst(first).slice(0, 10) + '부터는 1시간봉. 호가창은 가상(0.25포인트 간격)입니다.</p>' +
+      histBox() +
+      (RS && SR ? '<button class="go" id="rpCont">이어서 하기 · ' + kst(RS.t) + (RS.src === 'file' ? ' · 10년 자료' : '') + ' (재생 계좌 포지션 ' + Engine.list(SR).length + '개 · 잔고 $' + fu(SR.cash) + ')</button><p class="note">또는 새로 시작:</p>' : '') +
+      '<div class="seg"><button data-ago="1">1일 전</button><button data-ago="7">1주 전</button><button data-ago="30">1달 전</button><button data-ago="365">1년 전</button><button data-ago="1095">3년 전</button><button data-ago="rand">무작위</button></div>' +
+      '<label class="sel">날짜 <input type="date" id="rpD" value="' + dIso(def) + '" min="' + dIso(new Date(H0)) + '" max="' + dIso(new Date(now)) + '"></label>' +
       '<label class="sel">시각(한국) <input type="time" id="rpT" value="22:30"></label>' +
       '<p class="note">미국 장 시작(정규장)은 한국 시각 23:30(서머타임 22:30)이에요.</p>' +
       '<label class="sel">재생 계좌 시작 금액($) <input id="rpBal" inputmode="decimal" value="50000"></label>' +
-      '<button class="go" id="rpGo">새로 시작</button>');
+      '<button class="go" id="rpGo">새로 시작</button>' +
+      '<button class="go alt" id="rpSpkBtn">⚡ 급등락 순간에서 시작 (나스닥100 10년)</button><div id="rpSpk"></div>');
+    const okBal = () => { const bal = parse($('rpBal').value); if (!(bal >= 100 && bal <= 1e8)) { toast('금액 확인', '100 ~ 1억 달러 사이로 넣어 주세요', 'warn'); return 0; } return bal; };
+    const redraw = () => { if ($('hiState')) $('hiState').innerHTML = histLine(); if ($('hiPick')) $('hiPick').textContent = Hist.ready ? '다른 폴더 고르기' : '차트자료 폴더 연결'; };
+    Hist.warm().then(redraw);
+    if ($('hiPick')) $('hiPick').onclick = async () => {
+      $('hiState').textContent = '여는 중…';
+      try { await Hist.prepare(Hist.ready || Hist.status().state === 'none'); } catch (e) { toast('10년 자료를 못 열었어요', e.message, 'warn'); }
+      redraw();
+    };
+    if ($('hiFiles')) $('hiFiles').onchange = async () => {
+      $('hiState').textContent = '읽는 중…';
+      try { if (!(await Hist.addFiles($('hiFiles').files))) toast('파일 이름 확인', 'NAS100_1분_연도.csv.gz 파일을 골라 주세요', 'warn'); } catch (e) { toast('파일을 못 읽었어요', e.message, 'warn'); }
+      redraw();
+    };
+    // 무작위: 연결돼 있으면 10년 중, 아니면 하이퍼리퀴드 범위 안에서(CME 장 시간만)
     document.querySelectorAll('[data-ago]').forEach((b) => b.onclick = () => {
       let t;
-      if (b.dataset.ago === 'rand') { do { t = first + Math.random() * (now - 3600e3 - first); } while (!cmeOpen(t)); } else t = now - (+b.dataset.ago) * 86400e3;
+      const lo = Hist.ready ? Hist.from + 3600e3 : first, hi = Hist.ready ? Hist.to - 4 * 3600e3 : now - 3600e3;
+      if (b.dataset.ago === 'rand') { do { t = lo + Math.random() * (hi - lo); } while (!cmeOpen(t)); } else t = now - (+b.dataset.ago) * 86400e3;
       const d = new Date(t);
       $('rpD').value = dIso(d);
       $('rpT').value = p2(d.getHours()) + ':' + p2(d.getMinutes());
     });
-    if ($('rpCont')) $('rpCont').onclick = () => { closeModal(); enterReplay(RS.t, false); };
-    $('rpGo').onclick = () => {
+    if ($('rpCont')) $('rpCont').onclick = async () => {
+      if (RS.src === 'file' && !(await histReady())) return;
+      closeModal(); enterReplay(RS.t, false, 0, RS.src);
+    };
+    // 하이퍼리퀴드 1분봉이 없는 옛 시각이면 10년 자료를 먼저 준비
+    async function needHist(t) {
+      if (Feed.bestBar(t) === '1m' || Hist.covers(t)) return true;
+      const st = Hist.status().state;
+      // 폴더를 기억하고 있거나, 하이퍼리퀴드에 없는 옛 시각이면 10년 자료를 준비(허용·폴더 고르기 창이 뜰 수 있음)
+      if (st === 'ask' || (st === 'none' && t < first && Hist.canPick)) { const ok = await histReady(); if (ok && Hist.covers(t)) return true; }
+      if (Feed.bestBar(t)) return true; // 하이퍼리퀴드 굵은 봉으로
+      toast('그 시각은 10년 자료가 있어야 해요', Hist.ready ? kst(Hist.from).slice(0, 10) + ' ~ ' + kst(Hist.to).slice(0, 10) + ' 사이로 골라 주세요' : Hist.canPick ? '차트자료 폴더를 연결해 주세요' : '위 [연도 파일 고르기]로 파일을 먼저 골라 주세요', 'warn');
+      return false;
+    }
+    $('rpGo').onclick = async () => {
       const t = new Date($('rpD').value + 'T' + ($('rpT').value || '22:30')).getTime();
-      const bal = parse($('rpBal').value);
-      if (!(t >= first) || t > now - 3600e3) { toast('시각 확인', kst(first).slice(0, 10) + ' ~ 1시간 전 사이로 골라 주세요', 'warn'); return; }
-      if (!(bal >= 100 && bal <= 1e8)) { toast('금액 확인', '100 ~ 1억 달러 사이로 넣어 주세요', 'warn'); return; }
+      if (!(t >= H0) || t > now - 3600e3) { toast('시각 확인', '2016-12-01 ~ 1시간 전 사이로 골라 주세요', 'warn'); return; }
+      const bal = okBal(); if (!bal) return;
+      if (!(await needHist(t))) return;
       closeModal(); enterReplay(t, true, bal);
+    };
+    $('rpSpkBtn').onclick = () => {
+      $('rpSpkBtn').classList.add('hide');
+      Spikes.open($('rpSpk'), {
+        url: 'data/spikes-nq.json?v=' + APP_VERSION, what: '나스닥100',
+        onPick: async (t, r, text) => {
+          const bal = okBal(); if (!bal) return;
+          if (!(await needHist(t))) return;
+          closeModal();
+          await enterReplay(t, true, bal);
+          if (mode === 'replay') toast('⚡ 급등락 연습', text + ' · ' + kst(t) + '부터 시작해요', 'ok');
+        },
+      });
     };
   }
   $('btnReplay').onclick = replayModal;
@@ -1049,6 +1115,7 @@
   setOC(P.oc); setKind(P.kind); drawModeBtns();
   startFeed();
   catchUp(); // 꺼져 있던 동안 따라잡기
+  Hist.init().catch(() => {}); // 10년 자료 폴더를 기억하고 있는지만 확인(묻지 않음)
   if (window.updButton) $('upd').innerHTML = 'v' + APP_VERSION + ' ' + window.updButton(APP_VERSION);
   $('upd').insertAdjacentHTML('beforeend', '<a href="../trade-review/" class="btn block" style="margin-top:8px;display:block;text-align:center;text-decoration:none">📊 매매 복기 열기(내 기록 분석)</a>');
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
