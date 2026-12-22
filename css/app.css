@@ -313,3 +313,14 @@ body.replaying .chartp { box-shadow: inset 0 0 0 1px #3a2c0e; }
 .sk-st { color: #f5c518; letter-spacing: -1px; } .sk-st i { font-style: normal; opacity: .22; }
 .sk-a { flex-basis: 100%; font-size: 12px; color: var(--tx2); padding-left: 2px; }
 .sk-more { width: 100%; padding: 9px; background: var(--p2); border: 0; color: var(--tx2); cursor: pointer; }
+
+/* ---- v0.3.1 위쪽 줄: 오른쪽 버튼(⏪ 과거 재생·출처·연결·설정)은 늘 보이게, 정보 칸은 들어가는 만큼만 ---- */
+.bar { overflow: hidden; }
+.brand, .inst, .last, .right { flex-shrink: 0; }
+/* 한 줄 높이만 보이게 하고 넘치는 칸은 다음 줄(안 보임)로 넘김 → 화면 폭에 맞춰 자동으로 칸 수가 바뀜 */
+.stats { flex: 1 1 0; min-width: 0; flex-wrap: wrap; align-content: flex-start; row-gap: 40px; column-gap: 16px; height: 34px; overflow: hidden; }
+.stats div { flex-shrink: 0; }
+@media (max-width: 1280px) { .stats div:nth-child(n+6) { display: block; } }
+@media (max-width: 720px) { .stats div:nth-child(n+3) { display: block; } }
+@media (max-width: 900px) { .stats { display: none; } .bar { gap: 12px; } .brand span, .brand em, .inst small, .src { display: none; } }
+@media (max-width: 560px) { .brand, .inst b { display: none; } .bar { gap: 8px; padding: 6px 8px; } .last { min-width: 84px; } .right { gap: 8px; } }
