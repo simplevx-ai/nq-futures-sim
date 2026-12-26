@@ -21,7 +21,7 @@ const Replay = (() => {
   const limit = () => (st.src === 'file' ? Hist.to - st.bar : Date.now() - st.bar);
   // 봉 더 받기(앞으로 최대 500개씩)
   async function load() {
-    if (!st || st.loading || st.end) return;
+    if (!st || st.loading || st.end || Date.now() < (st.retryAt || 0)) return;
     st.loading = true;
     const my = st;
     try {
@@ -34,7 +34,8 @@ const Replay = (() => {
       for (const c of fresh) { st.buf.push(c); st.cache.set(c.time, c); }
       st.loadingTo = fresh[fresh.length - 1].time + st.bar;
     } catch (e) {
-      if (st && st.h && st.h.onError) st.h.onError(e);
+      my.retryAt = Date.now() + 5000; // 0.1초마다 도는 loop가 바로 다시 불러 요청·알림이 쏟아지지 않게 5초 쉼
+      if (my === st && st.h && st.h.onError) st.h.onError(e);
     } finally { if (my === st) st.loading = false; }
   }
 
@@ -75,7 +76,7 @@ const Replay = (() => {
     if (st.playing) {
       advanceTo(st.t + dt * st.speed);
       if (st.end && !st.buf.length && !st.queue.length) { st.playing = false; st.h.onEnd && st.h.onEnd(); }
-    }
+    } else advanceTo(st.t); // 멈춘 채로도 시작 때 못 받은 시세를 다시 받고 지금 시각 가격이 보이게(코인 앱과 같음)
     st.h.onClock && st.h.onClock(st.t, st);
   }
 
@@ -90,8 +91,9 @@ const Replay = (() => {
     st.loadingTo = Math.floor(startMs / st.bar) * st.bar;
     st.speed = (opts && opts.speed) || 60;
     // 시작 분의 이미 지난 틱은 건너뛰기 위해 먼저 받고 맞춘다
+    const my = st;
     await load();
-    if (!st) return;
+    if (!st || st !== my) return; // 받는 동안 나갔거나 다른 시각으로 다시 시작함
     while (st.queue.length || st.buf.length) { fillQueue(); if (st.queue[0] && st.queue[0].ts < startMs) st.queue.shift(); else break; }
     st.lastReal = performance.now();
     timer = setInterval(loop, 100);

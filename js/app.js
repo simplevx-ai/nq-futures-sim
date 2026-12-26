@@ -153,7 +153,7 @@
   const COLORS = { okx: { up: '#25a750', down: '#ca3f64' }, kr: { up: '#f6465d', down: '#3b82f6' } };
   document.body.className = P.color === 'kr' ? 'c-kr' : 'c-okx';
   if (!window.LightweightCharts) {
-    $('chart').innerHTML = '<div class="empty">차트 프로그램을 받지 못했어요. 인터넷 연결을 확인하고 새로 고침 해 주세요.</div>';
+    $('chart').innerHTML = '<div class="empty">차트 프로그램을 받지 못했어요. 인터넷 연결을 확인해 주세요.<br><button type="button" class="reset" onclick="location.reload()" style="margin-top:12px;min-height:44px;padding:0 18px;border:1px solid #555;border-radius:10px;background:#222;color:#fff;font-size:15px">다시 불러오기</button></div>';
   }
   const hasChart = !!window.LightweightCharts;
   if (hasChart) Chart.init($('chart'), { colors: COLORS[P.color] || COLORS.okx });
@@ -166,11 +166,13 @@
     try {
       const bars = await Feed.history(P.tf);
       if (my !== loadSeq) return;
+      if (!bars.length) throw new Error('봉 자료가 비어 있어요');
       Chart.setBars(bars, Feed.TF_MS[P.tf], (oldest) => Feed.history(P.tf, oldest));
       Chart.setMA(P.ma);
       drawLines(); Chart.setFills(S.fills);
       legend(Chart.lastBar(), Chart.maAt(Chart.barsCount - 1));
     } catch (e) {
+      if (my !== loadSeq) return; // 그 사이 다른 차트로 바뀌었으면 옛 실패는 무시
       $('legend').textContent = '차트를 받지 못했어요(' + e.message + '). 잠시 뒤 다시 시도합니다.';
       setTimeout(() => { if (my === loadSeq) loadChart(); }, 5000);
     }
@@ -830,7 +832,8 @@
   let catching = false;
   async function catchUp() {
     if (catching || mode !== 'live') return;
-    const A = SL, from = A.seenT || 0, now = Date.now();
+    const A = SL, from = A.seenT || 0;
+    let now = Date.now();
     if (!from || now - from < 90e3) { A.seenT = now; return; }
     if (!Engine.list(A).length && !A.orders.length) { A.seenT = now; return; }
     catching = true;
@@ -840,11 +843,24 @@
     say(0);
     const fills0 = A.fills.length;
     let liq = false, err = null, tf = Feed.bestBar(from) || '1h', skipped = 0;
+    // 인터넷이 끊긴 순간(폰을 막 켠 때 등)에 바로 포기하면 그동안의 체결·청산이 영영 빠지므로, 다시 연결될 때까지 기다렸다 받는다
+    let fails = 0, waited = false;
+    const again = async (fn, max) => {
+      for (;;) {
+        try { const r = await fn(); fails = 0; return r; } catch (e) {
+          if (A !== SL || (navigator.onLine !== false && Feed.status === 'live' && ++fails > max)) { fails = 0; throw e; }
+          waited = true;
+          bar.textContent = '꺼져 있던 동안의 시세를 받지 못해 기다리는 중… 인터넷이 연결되면 이어서 맞춰요';
+          await sleep(3000);
+        }
+      }
+    };
     try {
       const ms = Feed.TF_MS[tf];
       let t = Math.max(Math.floor(from / ms) * ms, Feed.oldest(tf));
       while (t < now) {
-        const cs = await Feed.range(tf, t);
+        const cs = await again(() => Feed.range(tf, t), 4);
+        if (waited) { waited = false; now = Date.now(); } // 기다린 시간까지 맞춤
         if (!cs.length) break;
         for (const c of cs) {
           if (c.time + ms > now) break; // 아직 안 끝난 봉은 실시간이 맡음
@@ -869,6 +885,7 @@
     A.seenT = Date.now();
     catching = false;
     bar.classList.add('hide');
+    if (A !== SL) return; // 기다리는 동안 계좌를 새로 시작함
     afterChange(); drawModeBtns();
     const added = Math.max(0, A.fills.length - fills0);
     if (err) toast('따라잡기 일부 실패', '시세 기록을 받지 못했어요(' + err.message + '). 받은 데까지만 맞췄어요.', 'bad');
@@ -919,11 +936,16 @@
       if (my !== rpLoadSeq) return;
       const parts = Replay.m1Cached(b0, m0);
       if (curMin && curMin.time >= b0) parts.push(curMin);
+      if (!bars.length && !parts.length) throw new Error('봉 자료가 비어 있어요');
       if (parts.length) bars.push({ time: b0, open: parts[0].open, high: Math.max(...parts.map((x) => x.high)), low: Math.min(...parts.map((x) => x.low)), close: parts[parts.length - 1].close, volume: parts.reduce((a, x) => a + x.volume, 0) });
       Chart.setBars(bars, tfMs, (oldest) => histN(tf, oldest));
       Chart.setMA(P.ma); drawLines(); Chart.setFills(S.fills);
       legend(Chart.lastBar(), Chart.maAt(Chart.barsCount - 1));
-    } catch (e) { $('legend').textContent = '과거 차트를 받지 못했어요(' + e.message + ')'; }
+    } catch (e) {
+      if (my !== rpLoadSeq) return;
+      $('legend').textContent = '과거 차트를 받지 못했어요(' + e.message + '). 잠시 뒤 다시 시도합니다.';
+      setTimeout(() => { if (my === rpLoadSeq) loadReplayChart(); }, 5000);
+    }
   }
   function rpClock(t) {
     // CME 휴장 시간은 건너뛰기(설정이 켜져 있으면)
@@ -938,6 +960,7 @@
     dirtyHead = true;
   }
   // want = 'file'이면 집 PC 10년 자료를 먼저 씀(이어서 하기). 하이퍼리퀴드 1분봉이 없는 옛 시각은 자료가 연결돼 있으면 그쪽 1분봉으로
+  let rpEnter = 0;
   async function enterReplay(startMs, fresh, bal, want) {
     if (catching) { toast('잠깐만요', '꺼져 있던 동안을 맞추는 중이에요', 'warn'); return; }
     let rtf = Feed.bestBar(startMs), src = 'hl';
@@ -953,6 +976,7 @@
     }
     RS.src = src;
     mode = 'replay'; S = SR;
+    const my = ++rpEnter; loadSeq++; // 아직 받는 중인 실시간 차트가 뒤늦게 재생 차트를 덮지 않게
     Feed.stop();
     document.body.classList.add('replaying');
     $('rbar').classList.remove('hide');
@@ -969,14 +993,17 @@
       onEnd: () => toast('재생 끝', (src === 'file' ? '집 PC 자료 끝(' + kst(Hist.to) + ')까지 왔어요.' : '지금 시각까지 왔어요.') + ' 실시간으로 돌아가려면 나가기를 누르세요.', ''),
       onError: (e) => toast('과거 시세를 못 받았어요', e.message + ' · 잠시 뒤 다시 시도합니다', 'warn'),
     }, { speed: P.rpSpeed || 60, tf: rtf, src });
+    if (my !== rpEnter) return; // 받는 동안 나갔음
     Replay.stepTo(startMs);
     await loadReplayChart();
+    if (my !== rpEnter) return;
     toast('과거 재생 시작', kst(startMs) + '부터 · ' + barName(rtf) + (src === 'file' ? '(10년 자료)' : '') + ' · ▶ 재생을 누르세요', 'ok');
   }
   function exitReplay() {
     if (mode !== 'replay') return;
     if (Replay.on) RS = Object.assign({}, RS, { t: Replay.t });
     Replay.stop();
+    rpEnter++; rpLoadSeq++;
     mode = 'live'; S = SL;
     document.body.classList.remove('replaying');
     $('rbar').classList.add('hide');

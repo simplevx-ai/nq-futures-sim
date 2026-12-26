@@ -20,17 +20,24 @@ const Feed = (() => {
 
   function setStatus(s) { if (state.status !== s) { state.status = s; emit('status', s); } }
 
+  // 시세 읽기. gate.js의 20초 제한은 GET에만 걸려서, 여기(POST)는 따로 20초를 두고 오류 글도 우리말로 바꾼다
   async function post(body) {
-    const r = await fetch(INFO, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    return r.json();
+    const ac = new AbortController(), cut = setTimeout(() => ac.abort(), 20000);
+    try {
+      const r = await fetch(INFO, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', signal: ac.signal });
+      if (!r.ok) throw new Error('서버 응답 ' + r.status);
+      return await r.json();
+    } catch (e) {
+      throw new Error(e.name === 'AbortError' ? '인터넷이 느려서 답을 받지 못했어요' : e instanceof TypeError ? '인터넷 연결을 확인해 주세요' : e instanceof SyntaxError ? '시세 서버가 엉뚱한 답을 보냈어요' : e.message);
+    } finally { clearTimeout(cut); }
   }
   const toBar = (c) => ({ time: c.t, open: +c.o, high: +c.h, low: +c.l, close: +c.c, volume: +c.v, done: c.T < Date.now() });
 
   // 봉 받기: [startMs, endMs] 안의 봉을 오래된 것부터(하이퍼리퀴드는 봉마다 최근 5000개까지만 줌)
   async function candles(tfName, startMs, endMs) {
     const rows = await post({ type: 'candleSnapshot', req: { coin: COIN, interval: tfName, startTime: Math.floor(startMs), endTime: Math.floor(endMs) } });
-    return (Array.isArray(rows) ? rows : []).map(toBar).sort((a, b) => a.time - b.time);
+    if (!Array.isArray(rows)) throw new Error('시세 서버가 엉뚱한 답을 보냈어요');
+    return rows.map(toBar).sort((a, b) => a.time - b.time);
   }
   // 차트용 과거 봉: endMs 이전(없으면 최근) 봉 300~500개
   async function history(tfName, endMs) {
@@ -69,15 +76,20 @@ const Feed = (() => {
   function open() {
     if (!alive) return;
     const s = new WebSocket(WSS);
+    let lastMsg = 0;
     sock = s;
     s.onopen = () => {
-      retry = 0;
+      retry = 0; lastMsg = Date.now();
       for (const sub of [{ type: 'trades', coin: COIN }, { type: 'l2Book', coin: COIN }, { type: 'activeAssetCtx', coin: COIN }, { type: 'candle', coin: COIN, interval: tf }]) s.send(JSON.stringify({ method: 'subscribe', subscription: sub }));
       clearInterval(pingT);
-      pingT = setInterval(() => { try { s.send(JSON.stringify({ method: 'ping' })); } catch (e) {} }, 30000);
+      pingT = setInterval(() => {
+        if (Date.now() - lastMsg > 65000) { try { s.close(); } catch (e) {} return; } // 끊긴 줄 모르고 조용한 연결(지하·와이파이 바뀜): 닫으면 아래에서 다시 연결
+        try { s.send(JSON.stringify({ method: 'ping' })); } catch (e) {}
+      }, 30000);
       setStatus('live');
     };
     s.onmessage = (e) => {
+      lastMsg = Date.now();
       let m; try { m = JSON.parse(e.data); } catch (x) { return; }
       const c = m.channel, d = m.data;
       if (c === 'trades') {
